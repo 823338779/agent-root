@@ -15,6 +15,7 @@
 	path = Datus-agent
 	url = https://github.com/Datus-ai/Datus-agent.git
 	ignore = all
+	branch = release/0.4.6
 [submodule "data-agent"]
 	path = data-agent
 	url = https://github.com/823338779/data-agent-v3.git
