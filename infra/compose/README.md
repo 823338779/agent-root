@@ -50,6 +50,8 @@ docker compose -f .\infra\compose\compose.yml --profile full down
 
 ## 本地指标平台和三个 dbt-service 副本
 
+在运行下面的命令前，将同一部署凭据通过环境变量或 Compose 环境文件提供给 `DBT_SERVICE_TOKEN`。指标平台 API 使用它向所有执行服务副本发送带构建权限的指标查询。
+
 在 Windows Docker Desktop 上，叠加 `metric-dbt.local.yml` 可在 `data-agent` 分组中运行指标平台（API、Web）、Neo4j 和三个 dbt-service。该配置复用已运行的 PostgreSQL、Redis、StarRocks，以及 `dbt-metricflow-service/config/service.yaml` 指向的已初始化服务库。Neo4j 使用原有的 `metric-platform_metric-platform-neo4j` 数据卷和 `metric-platform_default` 网络。共享基础设施若使用自定义 Compose 环境文件，请同时传入原文件。
 
 在根目录执行：
@@ -64,6 +66,8 @@ docker compose @stack ps @services
 ```
 
 控制台地址为 `http://127.0.0.1:8090`。宿主机通过 `http://127.0.0.1:8000` 访问 dbt-service，平台 API 通过同一 Nginx 在容器网络内的入口访问三个副本。每个副本使用独立临时目录，共享构建记录和产物。停止这组应用可执行 `docker compose @stack stop @services`。
+
+发布指标查询权限版本时，先暂停指标 QUERY 流量，再同时更新平台和全部 dbt-service 副本。恢复流量前用同一受管指标核对两个账号的聚合值，并逐个副本验证缺少上下文的请求被拒绝。任一副本校验失败时继续暂停指标查询。回滚需配套恢复两端版本；旧版本缺少行列权限检查时，受管指标保持关闭。
 
 ## 指标开发分支
 
