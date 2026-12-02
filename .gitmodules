@@ -23,5 +23,6 @@
 	ignore = all
 [submodule "react-agent-chat"]
 	path = react-agent-chat
-	url = file:///E:/IdeaProjects/react-agent-chat.git
-	branch = main
+	url = https://github.com/823338779/data-agent-v3.git
+	branch = spring-ai-data-agent
+	ignore = all
