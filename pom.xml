@@ -12,6 +12,6 @@
     <modules>
         <module>data-agent</module>
         <module>metric-platform</module>
-        <module>react-agent-chat/backend</module>
+        <module>react-agent-chat</module>
     </modules>
 </project>
