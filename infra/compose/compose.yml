@@ -23,32 +23,34 @@ services:
       start_period: 30s
       retries: 30
 
-  # 所有 Agent 会话共享的 Forgejo；Web 与 SSH 仅向本机开放。
-  # Web 管理员账号：agent-admin；密码：admin。由 Initialize-GitService.ps1 初始化时输入，不写入 Compose。
+  # 所有 Agent 会话共享的 Gitea；Web 与 SSH 仅向本机开放。
+  # Web 管理员账号：agent-admin。密码由 Initialize-GitService.ps1 初始化时输入，不写入 Compose。
   # SSH Git 账号：git；认证方式：初始化脚本生成的专用 SSH Key，无密码登录。
   git:
-    image: codeberg.org/forgejo/forgejo:15.0.9-rootless
-    container_name: forgejo
+    image: docker.gitea.com/gitea:28.4.0-rootless
+    container_name: gitea
     environment:
       # 使用内置 SQLite，保持本地 Git 服务与产品 PostgreSQL 相互独立。
-      FORGEJO__database__DB_TYPE: sqlite3
+      GITEA_APP_INI: /var/lib/gitea/custom/conf/app.ini
+      GITEA__server__SSH_SERVER_HOST_KEYS: ssh/gitea.rsa
+      GITEA__database__DB_TYPE: sqlite3
       # Web 与克隆地址固定指向本机，避免生成不可访问的容器内部地址。
-      FORGEJO__server__DOMAIN: 127.0.0.1
-      FORGEJO__server__ROOT_URL: http://127.0.0.1:3000/
-      FORGEJO__server__SSH_DOMAIN: 127.0.0.1
-      FORGEJO__server__SSH_PORT: ${GIT_SSH_PORT:-2222}
-      FORGEJO__server__SSH_LISTEN_PORT: 2222
-      FORGEJO__server__START_SSH_SERVER: "true"
+      GITEA__server__DOMAIN: 127.0.0.1
+      GITEA__server__ROOT_URL: http://127.0.0.1:3000/
+      GITEA__server__SSH_DOMAIN: 127.0.0.1
+      GITEA__server__SSH_PORT: ${GIT_SSH_PORT:-2222}
+      GITEA__server__SSH_LISTEN_PORT: 2222
+      GITEA__server__START_SSH_SERVER: "true"
       # 本地实例由初始化脚本管理账户和私有仓库，不开放自助注册与安装页面。
-      FORGEJO__service__DISABLE_REGISTRATION: "true"
-      FORGEJO__repository__DEFAULT_BRANCH: main
-      FORGEJO__repository__FORCE_PRIVATE: "true"
-      FORGEJO__security__INSTALL_LOCK: "true"
+      GITEA__service__DISABLE_REGISTRATION: "true"
+      GITEA__repository__DEFAULT_BRANCH: main
+      GITEA__repository__FORCE_PRIVATE: "true"
+      GITEA__security__INSTALL_LOCK: "true"
     ports:
       - "127.0.0.1:3000:3000"
       - "127.0.0.1:${GIT_SSH_PORT:-2222}:2222"
     volumes:
-      - forgejo-data:/var/lib/gitea
+      - gitea-data:/var/lib/gitea
     healthcheck:
       test: ["CMD", "wget", "--spider", "--quiet", "http://127.0.0.1:3000/api/healthz"]
       interval: 5s
@@ -246,8 +248,8 @@ volumes:
     external: true
     name: data-agent_starrocks-be-storage
   # 由 Initialize-GitService.ps1 创建，生命周期独立于 Compose down --volumes。
-  forgejo-data:
-    name: agent-platform_forgejo-data
+  gitea-data:
+    name: agent-platform_gitea-data
     external: true
   postgres-data:
   redis-data:

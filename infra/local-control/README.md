@@ -28,7 +28,7 @@ bash ./infra/local-control/start.sh
 python .\infra\local-control\app.py
 ```
 
-客户端启动后只检查状态，不自动启动业务服务。数据库、Redis、Forgejo、Ollama 等外部依赖沿用现有工作区配置，不由此工具重建或迁移。
+客户端启动后只检查状态，不自动启动业务服务。数据库、Redis、Gitea、Ollama 等外部依赖沿用现有工作区配置，不由此工具重建或迁移。
 
 ## 使用
 
@@ -42,7 +42,7 @@ python .\infra\local-control\app.py
 | React Agent Chat | 8086 | 构建 `react-agent-chat/backend/pom.xml`，从产品根目录启动应用 JAR，通过 `GET /api/sessions` 探测 |
 | React Agent Chat 前端 | 5186 | 从 `react-agent-chat/frontend` 启动 Vite，`/api` 代理到 8086 |
 
-首次使用 React Agent Chat 前端时，在工作区运行 `npm --prefix react-agent-chat/frontend ci`。后端从产品目录加载 `skills/` 和 H2 数据库，默认对话模型为本机 Ollama 的 `qwen3.5:9b`。
+首次使用 React Agent Chat 前端时，在工作区运行 `npm --prefix react-agent-chat/frontend ci`。后端从产品目录加载 `skills/` 和 H2 数据库，对话模型由 React Agent Chat 的配置文件指定。
 
 首次启动 Data Agent 前，请按[产品本地运行说明](../../data-agent/README.md#本地运行)初始化 PostgreSQL 数据库 `data_agent_v3`，并在前端目录执行 `npm ci`。数据库账号和密码由[后端配置文件](../../data-agent/backend/app/src/main/resources/application.properties)提供。
 

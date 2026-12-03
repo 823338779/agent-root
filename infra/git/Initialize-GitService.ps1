@@ -6,12 +6,12 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
-. (Join-Path $PSScriptRoot 'Forgejo-Service.ps1')
+. (Join-Path $PSScriptRoot 'Gitea-Service.ps1')
 
 $workspace = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../..'))
 $compose = Join-Path $workspace 'infra/compose/compose.yml'
-$forgejoVolume = 'agent-platform_forgejo-data'
-$container = 'forgejo'
+$giteaVolume = 'agent-platform_gitea-data'
+$container = 'gitea'
 $baseUri = 'http://127.0.0.1:3000'
 $hostAlias = 'agent-metrics-git'
 $remoteUri = "ssh://git@$hostAlias/agent-admin/metrics.git"
@@ -32,35 +32,35 @@ if (!(Test-Path -LiteralPath "$key.pub")) {
 }
 $publicKey = [IO.File]::ReadAllText("$key.pub").Trim()
 
-# 外部卷先显式创建，随后只启动 Forgejo 服务，不重建其他基础设施容器。
-Invoke-Checked docker @('volume', 'create', $forgejoVolume) | Out-Null
+# 外部卷先显式创建，随后只启动 Gitea 服务，不重建其他基础设施容器。
+Invoke-Checked docker @('volume', 'create', $giteaVolume) | Out-Null
 $env:GIT_SSH_PORT = "$Port"
 Invoke-Checked docker @(
     'compose', '-f', $compose, 'up', '-d', '--wait', '--wait-timeout', '120', 'git'
 ) | Out-Null
-Wait-ForgejoHealthy $baseUri
+Wait-GiteaHealthy $baseUri
 
 # 管理员密码仅存在于当前 PowerShell 进程；短期 Token 无论后续成功或失败都尝试撤销。
 if (!$AdminPassword) {
-    $AdminPassword = Read-Host '请输入 Forgejo 管理员 agent-admin 的密码' -AsSecureString
+    $AdminPassword = Read-Host '请输入 Gitea 管理员 agent-admin 的密码' -AsSecureString
 }
-Ensure-ForgejoAdmin $container $AdminPassword
-Assert-ForgejoAdminCredential $baseUri
+Ensure-GiteaAdmin $container $AdminPassword
+Assert-GiteaAdminCredential $baseUri
 $token = $null
 try {
-    $token = New-ForgejoAccessToken $container
-    Ensure-ForgejoRepository $baseUri $token
-    Ensure-ForgejoSshKey $baseUri $token $publicKey
+    $token = New-GiteaAccessToken $container
+    Ensure-GiteaRepository $baseUri $token
+    Ensure-GiteaSshKey $baseUri $token $publicKey
     Ensure-MainProtection $baseUri $token
     if ($DisableLegacyPublishing) { Disable-MetricsPublishingWebhooks $baseUri $token }
 } finally {
-    if ($token) { Remove-ForgejoAccessToken $baseUri $token }
+    if ($token) { Remove-GiteaAccessToken $baseUri $token }
     $token = $null
 }
 
 # 主机信任只来自本机 Docker 控制通道；已有记录不一致时拒绝自动覆盖。
-$hostKey = Get-ForgejoHostPublicKey $container
-Ensure-ForgejoKnownHost $knownHosts $Port $hostKey
+$hostKey = Get-GiteaHostPublicKey $container
+Ensure-GiteaKnownHost $knownHosts $Port $hostKey
 
 # 独立 Include 同时兼容 Windows OpenSSH 与 Git 自带的 MSYS SSH。
 $include = 'Include agent-metrics-git/config'
@@ -90,4 +90,4 @@ if (!$existing.Contains($include)) {
 }
 
 Invoke-Checked git @('ls-remote', $remoteUri, 'refs/heads/main')
-Write-Output "Forgejo 已就绪。服务地址 $baseUri，仓库地址 $remoteUri。"
+Write-Output "Gitea 已就绪。服务地址 $baseUri，仓库地址 $remoteUri。"

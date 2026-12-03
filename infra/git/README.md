@@ -1,8 +1,10 @@
-# Forgejo Git 服务
+# Gitea Git 服务
 
-根仓库 Compose 使用固定镜像 `codeberg.org/forgejo/forgejo:15.0.9-rootless` 提供带 Web 管理界面的 Git 服务。Web 只监听 `http://127.0.0.1:3000`，SSH 默认只监听 `127.0.0.1:2222`，不会向局域网或公网开放。
+根仓库 Compose 使用固定镜像 `docker.gitea.com/gitea:28.4.0-rootless` 提供带 Web 管理界面的 Git 服务。Web 只监听 `http://127.0.0.1:3000`，SSH 默认只监听 `127.0.0.1:2222`，不会向局域网或公网开放。
 
-服务使用 SQLite，配置、数据库、仓库和 SSH 主机密钥统一保存在外部卷 `agent-platform_forgejo-data`。固定管理员为 `agent-admin`，初始化脚本创建私有仓库 `agent-admin/metrics`；服务关闭自助注册，`main` 允许正常快进推送但禁止强推和删除，普通功能分支与标签仍可使用。
+服务使用 SQLite，配置、数据库、仓库和 SSH 主机密钥统一保存在外部卷 `agent-platform_gitea-data`。固定管理员为 `agent-admin`，初始化脚本创建私有仓库 `agent-admin/metrics`；服务关闭自助注册，`main` 允许正常快进推送但禁止强推和删除，普通功能分支与标签仍可使用。
+
+本机已迁移的数据库保留了原仓库的公开可见性和分支规则。日常重启使用 `docker compose -f infra/compose/compose.yml up -d git`。以下初始化步骤用于新环境。
 
 ## 首次部署
 
@@ -14,7 +16,7 @@
 
 脚本会安全提示输入 `agent-admin` 的密码。密码只存在于当前 PowerShell 进程，不写入 Compose、仓库、普通环境变量或日志。脚本随后完成以下操作：
 
-1. 创建或复用外部卷，并只启动 Compose 的 `git` 服务（容器名为 `forgejo`）。
+1. 创建或复用外部卷，并只启动 Compose 的 `git` 服务（容器名为 `gitea`）。
 2. 创建或核对管理员、私有仓库、客户端 SSH Key 和 `main` 保护规则。
 3. 使用短期 API Token 完成配置，并在 `finally` 中撤销 Token。
 4. 从本机 Docker 控制通道读取 SSH 主机公钥，严格维护专用 `known_hosts`。
@@ -32,12 +34,12 @@
 
 | 项目 | 存放位置 |
 | --- | --- |
-| SQLite、仓库、配置、附件和 SSH 主机密钥 | 外部卷 `agent-platform_forgejo-data`，容器内 `/var/lib/gitea` |
+| SQLite、仓库、配置、附件和 SSH 主机密钥 | 外部卷 `agent-platform_gitea-data`，容器内 `/var/lib/gitea` |
 | 客户端私钥、配置与主机信任 | 当前用户 `~/.ssh/agent-metrics-git/` |
 
 `docker compose down --volumes` 不会删除这个外部卷。升级或迁移前应备份整个卷及客户端 SSH 目录。
 
-旧自定义 Git 容器使用的两个外部卷不会被初始化脚本自动删除，也不会迁移到 Forgejo；确认不再需要后可由运维单独清理。
+旧自定义 Git 容器使用的两个外部卷不会被初始化脚本自动删除，也不会迁移到 Gitea；确认不再需要后可由运维单独清理。
 
 ## 验证与常用操作
 

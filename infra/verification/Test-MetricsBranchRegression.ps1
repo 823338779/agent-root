@@ -1,15 +1,15 @@
 param([string] $ConfigPath, [switch] $SelfTest)
 $ErrorActionPreference='Stop'
 . (Join-Path $PSScriptRoot 'MetricsBranchConfig.ps1')
-. (Join-Path $PSScriptRoot '../git/Forgejo-Service.ps1')
-# 真实helper的请求序列fixture，不访问任何共享Forgejo；旧URL仅用于退出负向测试。
+. (Join-Path $PSScriptRoot '../git/Gitea-Service.ps1')
+# 真实helper的请求序列fixture，不访问任何共享Gitea；旧URL仅用于退出负向测试。
 $script:MetricsCutoverHooks=@(
     @{id=1;active=$true;config=@{url='http://platform/internal/git-sync/events'}},
     @{id=2;active=$true;config=@{url='http://platform/api/dbt/webhooks/forgejo'}},
     @{id=3;active=$true;config=@{url='http://notify/events'}},
     @{id=4;active=$true;config=@{url='http://service/internal/git-branch-events'}}
 )
-function Invoke-ForgejoApi($Method,$BaseUri,$Path,$Token,$Body) {
+function Invoke-GiteaApi($Method,$BaseUri,$Path,$Token,$Body) {
     if ($Method -eq 'GET') {return @{StatusCode=200;Data=$script:MetricsCutoverHooks}}
     if ($Method -eq 'PATCH') {
         $hook=$script:MetricsCutoverHooks | Where-Object id -eq ([int]$Path.Split('/')[-1])
