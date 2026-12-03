@@ -1,4 +1,4 @@
-"""五个服务的启动定义与 JetBrains 运行配置适配。"""
+"""本地服务的启动定义与 JetBrains 运行配置适配。"""
 
 from dataclasses import dataclass, field, replace
 import json
@@ -32,6 +32,7 @@ DATA_AGENT_NAME = 'Data Agent'
 DATA_AGENT_WEB_NAME = 'Data Agent · 前端'
 DATA_AGENT_APP = 'app'
 DATA_AGENT_RUN_FILE = '.run/DataAgentApplication.run.xml'
+REACT_AGENT_CHAT = 'react-agent-chat'
 # dbt 经 uv 管理运行环境，仍显式使用项目虚拟环境中的解释器。
 UV_TOOL = 'uv'
 UV_RUN_ARGUMENT = 'run'
@@ -162,6 +163,18 @@ def load_services(root: Path) -> list[ServiceSpec]:
             watch_paths=(folder / 'backend', folder / 'pom.xml', root / run_file),
         ))
 
+    chat = root / REACT_AGENT_CHAT
+    backend = chat / 'backend'
+    version = ET.parse(backend / 'pom.xml').findtext(VERSION_ELEMENT)
+    jar = backend / 'app' / 'target' / f'react-agent-chat-{version}.jar'
+    services.append(ServiceSpec(
+        key=REACT_AGENT_CHAT, name='React Agent Chat', cwd=chat, root=root,
+        port=int(os.environ.get('SERVER_PORT', 8086)), health_path='/api/sessions',
+        command=(java, '-jar', str(jar)),
+        build=(maven, '-f', str(backend / 'pom.xml'), '-Dmaven.test.skip=true', 'package'),
+        watch_paths=(backend, chat / 'skills'),
+    ))
+
     # 通过 PATH 定位 uv，使用 PyCharm 指定的项目虚拟环境及相同配置文件。
     uv = shutil.which(UV_TOOL) or UV_TOOL
     dbt = root / 'dbt-metricflow-service'
@@ -189,6 +202,7 @@ def load_services(root: Path) -> list[ServiceSpec]:
     for key, name, project, port in (
         (DATA_AGENT_WEB, DATA_AGENT_WEB_NAME, DATA_AGENT, 5173),
         ('metric-web', 'Metric Platform · 前端', 'metric-platform', 5174),
+        ('react-agent-chat-web', 'React Agent Chat · 前端', REACT_AGENT_CHAT, 5186),
     ):
         folder = root / project / 'frontend'
         services.append(ServiceSpec(

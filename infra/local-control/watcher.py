@@ -47,7 +47,8 @@ class SourceWatcher:
             for path in files:
                 if path.is_symlink():
                     continue
-                if path.suffix not in SOURCE_SUFFIXES and not path.name.startswith(ENV_PREFIX):
+                if (path.suffix not in SOURCE_SUFFIXES and path.name != 'SKILL.md'
+                        and not path.name.startswith(ENV_PREFIX)):
                     continue
                 try:
                     with path.open(BINARY_MODE) as stream:

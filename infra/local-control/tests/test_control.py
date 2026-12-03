@@ -123,8 +123,10 @@ class ConfigurationTest(unittest.TestCase):
     def test_workspace_definitions_use_distinct_ports_and_existing_projects(self):
         root = Path(__file__).resolve().parents[3]
         services = load_services(root)
-        self.assertEqual(len(services), 5)
-        self.assertEqual(len({service.port for service in services}), 5)
+        self.assertEqual({service.key for service in services}, {
+            'dbt', 'metric', DATA_AGENT, DATA_AGENT_WEB, 'metric-web',
+            'react-agent-chat', 'react-agent-chat-web'})
+        self.assertEqual(len({service.port for service in services}), len(services))
         for service in services:
             self.assertTrue(service.cwd.is_dir(), service.name)
             self.assertTrue(service.watch_paths, service.name)
@@ -132,15 +134,20 @@ class ConfigurationTest(unittest.TestCase):
     def test_port_override_updates_launch_command_and_probe_together(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
-            for project in ('metric-platform', DATA_AGENT):
+            for project in ('metric-platform', DATA_AGENT, 'react-agent-chat/backend'):
                 path = root / project / 'pom.xml'
-                path.parent.mkdir()
+                path.parent.mkdir(parents=True)
                 path.write_text('<project xmlns="http://maven.apache.org/POM/4.0.0"><version>1</version></project>')
             settings = root / 'tmp/local-control/settings.json'
             settings.parent.mkdir(parents=True)
             settings.write_text(json.dumps({DATA_AGENT_WEB: {'port': 5200}, DATA_AGENT: {'port': 8200},
                                             'dbt': {'port': 8300}}))
             services = {spec.key: spec for spec in load_services(root)}
+            chat = services['react-agent-chat']
+            self.assertEqual(chat.cwd, root / 'react-agent-chat')
+            self.assertEqual(chat.command[-1], str(chat.cwd / 'backend/app/target/react-agent-chat-1.jar'))
+            self.assertIn(str(chat.cwd / 'backend/pom.xml'), chat.build)
+            self.assertEqual(chat.health_path, '/api/sessions')
             self.assertIn('5200', services[DATA_AGENT_WEB].command)
             self.assertIn('--server.port=8200', services[DATA_AGENT].command)
             self.assertEqual(services['dbt'].env['SERVICE_PORT'], '8300')

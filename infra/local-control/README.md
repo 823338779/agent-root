@@ -39,6 +39,10 @@ python .\infra\local-control\app.py
 | Data Agent | 8083 | 构建 `data-agent/backend/app` 及其 Maven 依赖，按 `.run/DataAgentApplication.run.xml` 的参数启动 jar，通过 `/actuator/health` 检查健康状态 |
 | Data Agent 前端 | 5173 | 在 `data-agent/frontend` 运行 `npm run dev`，Vite 将 `/api` 和 `/actuator/health` 转发到后端的 8083 端口 |
 | Metric Platform 前端 | 5174 | 原项目 `npm run dev`，固定端口及 strictPort |
+| React Agent Chat | 8086 | 构建 `react-agent-chat/backend/pom.xml`，从产品根目录启动应用 JAR，通过 `GET /api/sessions` 探测 |
+| React Agent Chat 前端 | 5186 | 从 `react-agent-chat/frontend` 启动 Vite，`/api` 代理到 8086 |
+
+首次使用 React Agent Chat 前端时，在工作区运行 `npm --prefix react-agent-chat/frontend ci`。后端从产品目录加载 `skills/` 和 H2 数据库，默认对话模型为本机 Ollama 的 `qwen3.5:9b`。
 
 首次启动 Data Agent 前，请按[产品本地运行说明](../../data-agent/README.md#本地运行)初始化 PostgreSQL 数据库 `data_agent_v3`，并在前端目录执行 `npm ci`。数据库账号和密码由[后端配置文件](../../data-agent/backend/app/src/main/resources/application.properties)提供。
 
@@ -48,7 +52,7 @@ python .\infra\local-control\app.py
 - 日志区按级别突出错误和警告，时间弱化显示；支持自动换行、复制选区或全部日志、回到底部。“专注日志”收起左侧服务目录以扩大阅读区域，点击“显示服务”还原；查看历史日志时，新输出不会把视图拉回底部。
 - 构建和服务进程在后台运行，启动器为命令及其普通子进程提供隐藏控制台，不弹出命令行黑框；stdout/stderr 仍显示在中控日志中。
 - **点击前端行的端口即可在默认浏览器打开对应页面**；“打开页面”按钮也使用相同地址。
-- “启动全部”并行提交五个启动任务；“停止全部”停止自建和已识别的外部服务；“重启已变更”只处理运行中的、确实需要重启的可控服务。
+- “启动全部”并行提交各服务的启动任务；“停止全部”停止自建和已识别的外部服务；“重启已变更”只处理运行中的、确实需要重启的可控服务。
 - Java 每次启动前都会重新打包生产代码，避免启动旧 jar。启动构建使用 `-Dmaven.test.skip=true`，不替代产品 README 的测试/验证命令。
 - 通过 IDEA、PyCharm 或终端启动的服务，经监听 PID、启动入口和项目路径校验后显示“运行中 · 外部”或“不健康 · 外部”，可直接停止或重启。无法确认身份的占用显示“端口占用 · 未识别”，禁用停止和重启。
 - 外部服务停止前再次核对 PID、创建时间和端口归属，只终止服务及其子进程，不终止 IDE 或终端。重启后使用中控当前配置启动并接管日志，不保留原 IDE 临时调试参数。外部进程已有的 stdout/stderr 仍需在原 IDE 或终端查看。
@@ -67,13 +71,19 @@ IDE 环境变量和启动参数在每次启动时重新读取，Windows 路径�
 
 ## 本地覆盖与日志
 
-可选配置文件为 `tmp/local-control/settings.json`，以服务标识为键：`dbt`、`metric`、`data-agent`、`data-agent-web`、`metric-web`。旧键 `agent` 和 `agent-web` 不再生效。
+可选配置文件为 `tmp/local-control/settings.json`，以服务标识为键：`dbt`、`metric`、`data-agent`、`data-agent-web`、`metric-web`、`react-agent-chat`、`react-agent-chat-web`。旧键 `agent` 和 `agent-web` 不再生效。
 
 ```json
 {
   "data-agent-web": { "port": 5273 },
   "metric-web": { "port": 5274 },
-  "data-agent": { "startup_timeout": 180 }
+  "data-agent": { "startup_timeout": 180 },
+  "react-agent-chat": {
+    "env": {
+      "CHAT_GIT_REPOSITORY": "https://github.com/823338779/metric_store.git",
+      "CHAT_GIT_BRANCH": "master"
+    }
+  }
 }
 ```
 
