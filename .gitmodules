@@ -26,3 +26,8 @@
 	url = https://github.com/823338779/data-agent-v3.git
 	branch = spring-ai-data-agent
 	ignore = all
+[submodule "runtime-impl"]
+	path = runtime-impl
+	url = https://github.com/823338779/data-agent-v3.git
+	branch = runtime-impl
+	ignore = all
