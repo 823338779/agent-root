@@ -16,16 +16,16 @@
 	url = https://github.com/Datus-ai/Datus-agent.git
 	ignore = all
 	branch = release/0.4.6
-[submodule "data-agent"]
-	path = data-agent
-	url = https://github.com/823338779/data-agent-v3.git
-	branch = develop
-	ignore = all
-[submodule "react-agent-chat"]
-	path = react-agent-chat
-	url = https://github.com/823338779/data-agent-v3.git
-	branch = spring-ai-data-agent
-	ignore = all
+; [submodule "data-agent"]
+; 	path = data-agent
+; 	url = https://github.com/823338779/data-agent-v3.git
+; 	branch = develop
+; 	ignore = all
+; [submodule "react-agent-chat"]
+; 	path = react-agent-chat
+; 	url = https://github.com/823338779/data-agent-v3.git
+; 	branch = spring-ai-data-agent
+; 	ignore = all
 [submodule "agent"]
 	path = agent
 	url = https://github.com/823338779/data-agent-v3.git
