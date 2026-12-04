@@ -26,8 +26,13 @@
 	url = https://github.com/823338779/data-agent-v3.git
 	branch = spring-ai-data-agent
 	ignore = all
-[submodule "runtime-impl"]
-	path = runtime-impl
+[submodule "agent"]
+	path = agent
 	url = https://github.com/823338779/data-agent-v3.git
 	branch = runtime-impl
+	ignore = all
+[submodule "spring-ai-alibaba"]
+	path = spring-ai-alibaba
+	url = https://github.com/alibaba/spring-ai-alibaba.git
+	branch = main
 	ignore = all
