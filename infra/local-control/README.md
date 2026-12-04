@@ -41,6 +41,10 @@ python .\infra\local-control\app.py
 | Metric Platform 前端 | 5174 | 原项目 `npm run dev`，固定端口及 strictPort |
 | React Agent Chat | 8086 | 构建 `react-agent-chat/backend/pom.xml`，从产品根目录启动应用 JAR，通过 `GET /api/sessions` 探测 |
 | React Agent Chat 前端 | 5186 | 从 `react-agent-chat/frontend` 启动 Vite，`/api` 代理到 8086 |
+| Runtime Impl | 8080 | 构建 `runtime-impl/backend/app` 及其 Maven 依赖，从产品根目录启动 JAR，通过 `GET /api/config` 检查状态 |
+| Runtime Impl 前端 | 5175 | 从 `runtime-impl/frontend` 启动 Vite，沿用产品的 `/api` 代理访问 8080 |
+
+工作区包含 `runtime-impl/pom.xml` 时，中控会显示 Runtime Impl 前后端。首次使用前，在工作区运行 `npm --prefix runtime-impl/frontend ci` 并准备 PostgreSQL 数据库 `runtime_impl`。后端支持通过 `CHAT_DB_URL`、`CHAT_DB_USER` 和 `CHAT_DB_PASSWORD` 配置数据库连接。
 
 首次使用 React Agent Chat 前端时，在工作区运行 `npm --prefix react-agent-chat/frontend ci`。后端从产品目录加载 `skills/` 和 H2 数据库，对话模型由 React Agent Chat 的配置文件指定。
 
@@ -71,7 +75,7 @@ IDE 环境变量和启动参数在每次启动时重新读取，Windows 路径�
 
 ## 本地覆盖与日志
 
-可选配置文件为 `tmp/local-control/settings.json`，以服务标识为键：`dbt`、`metric`、`data-agent`、`data-agent-web`、`metric-web`、`react-agent-chat`、`react-agent-chat-web`。旧键 `agent` 和 `agent-web` 不再生效。
+可选配置文件为 `tmp/local-control/settings.json`，以服务标识为键：`dbt`、`metric`、`data-agent`、`data-agent-web`、`metric-web`、`react-agent-chat`、`react-agent-chat-web`、`runtime-impl`、`runtime-impl-web`。旧键 `agent` 和 `agent-web` 不再生效。
 
 ```json
 {

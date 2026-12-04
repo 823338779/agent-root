@@ -44,6 +44,16 @@ class IdentityTest(unittest.TestCase):
         self.assertFalse(matches_service(spec, [self.info('node.exe', command.replace('frontend', 'frontend-copy'))]))
         self.assertFalse(matches_service(spec, [self.info('node.exe', 'node other.js')]))
 
+    def test_runtime_impl_idea_process_requires_its_own_backend_classpath(self):
+        root = Path(__file__).resolve().parents[3]
+        spec = ServiceSpec(key='runtime-impl', name='Runtime Impl', cwd=root / 'runtime-impl',
+                           command=(), port=8080, root=root)
+        main = 'com.metricplatform.runtimeimpl.RuntimeImplApplication'
+        for project, expected in (('runtime-impl', True), ('data-agent', False)):
+            classes = root / project / 'backend/app/target/classes'
+            process = self.info('java.exe', f'java -classpath "{classes}" {main}')
+            self.assertEqual(matches_service(spec, [process]), expected, project)
+
     def test_dbt_redirected_python_uses_verified_venv_parent(self):
         root = Path(__file__).resolve().parents[3]
         spec = next(spec for spec in load_services(root) if spec.key == 'dbt')

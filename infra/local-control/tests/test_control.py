@@ -123,13 +123,39 @@ class ConfigurationTest(unittest.TestCase):
     def test_workspace_definitions_use_distinct_ports_and_existing_projects(self):
         root = Path(__file__).resolve().parents[3]
         services = load_services(root)
-        self.assertEqual({service.key for service in services}, {
+        expected = {
             'dbt', 'metric', DATA_AGENT, DATA_AGENT_WEB, 'metric-web',
-            'react-agent-chat', 'react-agent-chat-web'})
+            'react-agent-chat', 'react-agent-chat-web'}
+        if (root / 'runtime-impl/pom.xml').is_file():
+            expected.update(('runtime-impl', 'runtime-impl-web'))
+        self.assertEqual({service.key for service in services}, expected)
         self.assertEqual(len({service.port for service in services}), len(services))
         for service in services:
             self.assertTrue(service.cwd.is_dir(), service.name)
             self.assertTrue(service.watch_paths, service.name)
+
+    def test_runtime_impl_uses_its_reactor_and_a_separate_vite_port(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            runtime = root / 'runtime-impl'
+            for project in ('metric-platform', DATA_AGENT, 'react-agent-chat/backend', 'runtime-impl'):
+                pom = root / project / 'pom.xml'
+                pom.parent.mkdir(parents=True)
+                pom.write_text('<project xmlns="http://maven.apache.org/POM/4.0.0"><version>2</version></project>')
+            services = {spec.key: spec for spec in load_services(root)}
+            self.assertIn('runtime-impl', services)
+            backend = services['runtime-impl']
+            self.assertEqual(backend.cwd, runtime)
+            self.assertEqual(backend.build[1:], ('-f', str(runtime / 'pom.xml'), '-pl', 'backend/app',
+                                                 '-am', '-Dmaven.test.skip=true', 'package'))
+            self.assertEqual(backend.command[1:], ('-jar', str(runtime / 'backend/app/target/app-2.jar')))
+            self.assertEqual(backend.health_url, f'http://127.0.0.1:{os.environ.get("SERVER_PORT", 8080)}/api/config')
+            frontend = services['runtime-impl-web']
+            self.assertTrue(frontend.frontend)
+            self.assertEqual(frontend.cwd, runtime / 'frontend')
+            self.assertEqual(frontend.open_url, 'http://127.0.0.1:5175/')
+            self.assertEqual(frontend.command[1:], ('run', 'dev', '--', '--host', '127.0.0.1',
+                                                    '--port', '5175', '--strictPort'))
 
     def test_port_override_updates_launch_command_and_probe_together(self):
         with tempfile.TemporaryDirectory() as directory:

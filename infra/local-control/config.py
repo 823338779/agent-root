@@ -33,6 +33,7 @@ DATA_AGENT_WEB_NAME = 'Data Agent · 前端'
 DATA_AGENT_APP = 'app'
 DATA_AGENT_RUN_FILE = '.run/DataAgentApplication.run.xml'
 REACT_AGENT_CHAT = 'react-agent-chat'
+RUNTIME_IMPL = 'runtime-impl'
 # dbt 经 uv 管理运行环境，仍显式使用项目虚拟环境中的解释器。
 UV_TOOL = 'uv'
 UV_RUN_ARGUMENT = 'run'
@@ -199,11 +200,26 @@ def load_services(root: Path) -> list[ServiceSpec]:
         watch_paths=(dbt / 'src', dbt / 'config', dbt / 'pyproject.toml', dbt / 'uv.lock',
                      dbt / 'vendor', run_file, dbt / '.run'),
     ))
-    for key, name, project, port in (
+    frontends = [
         (DATA_AGENT_WEB, DATA_AGENT_WEB_NAME, DATA_AGENT, 5173),
         ('metric-web', 'Metric Platform · 前端', 'metric-platform', 5174),
         ('react-agent-chat-web', 'React Agent Chat · 前端', REACT_AGENT_CHAT, 5186),
-    ):
+    ]
+    runtime = root / RUNTIME_IMPL
+    pom = runtime / 'pom.xml'
+    if pom.is_file():
+        version = ET.parse(pom).findtext(VERSION_ELEMENT)
+        jar = runtime / 'backend/app/target' / f'app-{version}.jar'
+        services.append(ServiceSpec(
+            key=RUNTIME_IMPL, name='Runtime Impl', cwd=runtime, root=root,
+            port=int(os.environ.get('SERVER_PORT', 8080)), health_path='/api/config',
+            command=(java, '-jar', str(jar)),
+            build=(maven, '-f', str(pom), '-pl', 'backend/app', '-am', '-Dmaven.test.skip=true', 'package'),
+            watch_paths=(runtime / 'backend', pom),
+        ))
+        frontends.append(('runtime-impl-web', 'Runtime Impl · 前端', RUNTIME_IMPL, 5175))
+
+    for key, name, project, port in frontends:
         folder = root / project / 'frontend'
         services.append(ServiceSpec(
             key=key, name=name, cwd=folder, port=port, frontend=True, root=root,
