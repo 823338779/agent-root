@@ -13,5 +13,6 @@
         <module>data-agent</module>
         <module>metric-platform</module>
         <module>react-agent-chat</module>
+        <module>runtime-impl</module>
     </modules>
 </project>
