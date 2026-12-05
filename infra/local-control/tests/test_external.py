@@ -13,7 +13,7 @@ import time
 import unittest
 from unittest.mock import patch
 
-from config import DATA_AGENT, DATA_AGENT_WEB, ServiceSpec, load_services
+from config import ServiceSpec, load_services
 from external import ProcessInfo, matches_service, identify, stop_external
 from runtime import ServiceRunner, RUNNING_EXTERNAL, STOPPED, RUNNING, FAILED
 
@@ -27,29 +27,38 @@ class IdentityTest(unittest.TestCase):
 
     def test_java_jar_and_idea_argfile_require_this_project(self):
         root = Path(__file__).resolve().parents[3]
-        spec = next(spec for spec in load_services(root) if spec.key == DATA_AGENT)
+        spec = next(spec for spec in load_services(root) if spec.key == 'metric')
         jar = spec.command[spec.command.index('-jar') + 1]
         self.assertTrue(matches_service(spec, [self.info('java.exe', f'java -jar "{jar}"')]))
         self.assertFalse(matches_service(spec, [self.info('java.exe', 'java -jar C:/elsewhere/app.jar')]))
         with tempfile.TemporaryDirectory() as directory:
             args = Path(directory) / 'idea_args.txt'
-            args.write_text(f'-classpath "{root / "data-agent/backend/app/target/classes"}"\ncom.datagent.DataAgentApplication', encoding='utf-8')
+            args.write_text(f'-classpath "{root / "metric-platform/backend/metric-app/target/classes"}"\ncom.metricplatform.MetricPlatformApplication', encoding='utf-8')
             self.assertTrue(matches_service(spec, [self.info('java.exe', f'java "@{args}"')]))
 
     def test_frontend_normalizes_vite_bin_path_and_rejects_other_workspace(self):
         root = Path(__file__).resolve().parents[3]
-        spec = next(spec for spec in load_services(root) if spec.key == DATA_AGENT_WEB)
+        spec = next(spec for spec in load_services(root) if spec.key == 'metric-web')
         command = f'node "{spec.cwd}/node_modules/.bin/../vite/bin/vite.js"'
         self.assertTrue(matches_service(spec, [self.info('node.exe', command)]))
         self.assertFalse(matches_service(spec, [self.info('node.exe', command.replace('frontend', 'frontend-copy'))]))
         self.assertFalse(matches_service(spec, [self.info('node.exe', 'node other.js')]))
 
-    def test_runtime_impl_idea_process_requires_its_own_backend_classpath(self):
+    def test_metric_idea_process_requires_its_own_backend_classpath(self):
         root = Path(__file__).resolve().parents[3]
-        spec = ServiceSpec(key='runtime-impl', name='Runtime Impl', cwd=root / 'runtime-impl',
+        spec = ServiceSpec(key='metric', name='Metric Platform', cwd=root / 'metric-platform',
                            command=(), port=8080, root=root)
+        main = 'com.metricplatform.MetricPlatformApplication'
+        for project, expected in (('metric-platform', True), ('other-project', False)):
+            classes = root / project / 'backend/metric-app/target/classes'
+            process = self.info('java.exe', f'java -classpath "{classes}" {main}')
+            self.assertEqual(matches_service(spec, [process]), expected, project)
+
+    def test_agent_idea_process_requires_current_project_classpath(self):
+        root = Path(__file__).resolve().parents[3]
+        spec = next(spec for spec in load_services(root) if spec.key == 'agent')
         main = 'com.metricplatform.runtimeimpl.RuntimeImplApplication'
-        for project, expected in (('runtime-impl', True), ('data-agent', False)):
+        for project, expected in (('agent', True), ('runtime-impl', False)):
             classes = root / project / 'backend/app/target/classes'
             process = self.info('java.exe', f'java -classpath "{classes}" {main}')
             self.assertEqual(matches_service(spec, [process]), expected, project)

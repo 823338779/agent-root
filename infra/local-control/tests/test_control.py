@@ -7,7 +7,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from config import DATA_AGENT, DATA_AGENT_WEB, load_services, read_ide
+from config import load_services, read_ide
 from watcher import SourceWatcher, needs_restart
 
 # dbt 启动契约使用独立预期值，覆盖带空格的 uv 安装路径。
@@ -123,61 +123,45 @@ class ConfigurationTest(unittest.TestCase):
     def test_workspace_definitions_use_distinct_ports_and_existing_projects(self):
         root = Path(__file__).resolve().parents[3]
         services = load_services(root)
-        expected = {
-            'dbt', 'metric', DATA_AGENT, DATA_AGENT_WEB, 'metric-web',
-            'react-agent-chat', 'react-agent-chat-web'}
-        if (root / 'runtime-impl/pom.xml').is_file():
-            expected.update(('runtime-impl', 'runtime-impl-web'))
+        expected = {'dbt', 'metric', 'metric-web', 'agent', 'agent-web'}
         self.assertEqual({service.key for service in services}, expected)
         self.assertEqual(len({service.port for service in services}), len(services))
         for service in services:
             self.assertTrue(service.cwd.is_dir(), service.name)
             self.assertTrue(service.watch_paths, service.name)
 
-    def test_runtime_impl_uses_its_reactor_and_a_separate_vite_port(self):
-        with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
-            runtime = root / 'runtime-impl'
-            for project in ('metric-platform', DATA_AGENT, 'react-agent-chat/backend', 'runtime-impl'):
-                pom = root / project / 'pom.xml'
-                pom.parent.mkdir(parents=True)
-                pom.write_text('<project xmlns="http://maven.apache.org/POM/4.0.0"><version>2</version></project>')
-            services = {spec.key: spec for spec in load_services(root)}
-            self.assertIn('runtime-impl', services)
-            backend = services['runtime-impl']
-            self.assertEqual(backend.cwd, runtime)
-            self.assertEqual(backend.build[1:], ('-f', str(runtime / 'pom.xml'), '-pl', 'backend/app',
-                                                 '-am', '-Dmaven.test.skip=true', 'package'))
-            self.assertEqual(backend.command[1:], ('-jar', str(runtime / 'backend/app/target/app-2.jar')))
-            self.assertEqual(backend.health_url, f'http://127.0.0.1:{os.environ.get("SERVER_PORT", 8080)}/api/config')
-            frontend = services['runtime-impl-web']
-            self.assertTrue(frontend.frontend)
-            self.assertEqual(frontend.cwd, runtime / 'frontend')
-            self.assertEqual(frontend.open_url, 'http://127.0.0.1:5175/')
-            self.assertEqual(frontend.command[1:], ('run', 'dev', '--', '--host', '127.0.0.1',
-                                                    '--port', '5175', '--strictPort'))
+    def test_agent_uses_project_jar_and_matching_frontend_proxy_ports(self):
+        root = Path(__file__).resolve().parents[3]
+        services = {spec.key: spec for spec in load_services(root)}
+        backend = services['agent']
+        self.assertEqual(backend.cwd, root / 'agent')
+        self.assertEqual(backend.command[-1], str(root / 'agent/backend/app/target/app-0.0.1-SNAPSHOT.jar'))
+        self.assertEqual(backend.build[1:], ('-f', str(root / 'agent/pom.xml'), '-pl',
+                                            'backend/app', '-am', '-Dmaven.test.skip=true', 'package'))
+        self.assertEqual(backend.health_url, 'http://127.0.0.1:8080/api/config')
+        frontend = services['agent-web']
+        self.assertTrue(frontend.frontend)
+        self.assertEqual(frontend.cwd, root / 'agent/frontend')
+        self.assertEqual(frontend.command[1:], ('run', 'dev', '--', '--host', '127.0.0.1',
+                                               '--port', '5173', '--strictPort'))
+        self.assertEqual(frontend.open_url, 'http://127.0.0.1:5173/')
 
     def test_port_override_updates_launch_command_and_probe_together(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
-            for project in ('metric-platform', DATA_AGENT, 'react-agent-chat/backend'):
+            for project in ('metric-platform', 'agent'):
                 path = root / project / 'pom.xml'
                 path.parent.mkdir(parents=True)
                 path.write_text('<project xmlns="http://maven.apache.org/POM/4.0.0"><version>1</version></project>')
             settings = root / 'tmp/local-control/settings.json'
             settings.parent.mkdir(parents=True)
-            settings.write_text(json.dumps({DATA_AGENT_WEB: {'port': 5200}, DATA_AGENT: {'port': 8200},
+            settings.write_text(json.dumps({'metric-web': {'port': 5200}, 'metric': {'port': 8200},
                                             'dbt': {'port': 8300}}))
             services = {spec.key: spec for spec in load_services(root)}
-            chat = services['react-agent-chat']
-            self.assertEqual(chat.cwd, root / 'react-agent-chat')
-            self.assertEqual(chat.command[-1], str(chat.cwd / 'backend/app/target/react-agent-chat-1.jar'))
-            self.assertIn(str(chat.cwd / 'backend/pom.xml'), chat.build)
-            self.assertEqual(chat.health_path, '/api/sessions')
-            self.assertIn('5200', services[DATA_AGENT_WEB].command)
-            self.assertIn('--server.port=8200', services[DATA_AGENT].command)
+            self.assertIn('5200', services['metric-web'].command)
+            self.assertIn('--server.port=8200', services['metric'].command)
             self.assertEqual(services['dbt'].env['SERVICE_PORT'], '8300')
-            self.assertIn(':5200/', services[DATA_AGENT_WEB].health_url)
+            self.assertIn(':5200/', services['metric-web'].health_url)
 
 
 if __name__ == '__main__':
