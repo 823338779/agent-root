@@ -36,3 +36,6 @@
 	url = https://github.com/alibaba/spring-ai-alibaba.git
 	branch = main
 	ignore = all
+[submodule "auto-ontology"]
+	path = auto-ontology
+	url = https://github.com/NVIDIA/auto-ontology.git
