@@ -62,7 +62,7 @@ services:
   # PostgreSQL 账号：data_agent；密码：${POSTGRES_PASSWORD:-data_agent_local_dev}。
   # 可访问数据库：data_agent、data_agent_v2、metric_platform。
   postgres:
-    image: postgres:16.9-alpine
+    image: pgvector/pgvector:pg17@sha256:feb68f4f15446397d8cac7f4fe48fe4586de83160d1fc48b46283312d1a33966
     container_name: data-agent-postgres
     environment:
       POSTGRES_DB: data_agent
@@ -71,7 +71,7 @@ services:
     ports:
       - "5432:5432"
     volumes:
-      - postgres-data:/var/lib/postgresql/data
+      - postgres17-data:/var/lib/postgresql/data
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U data_agent -d data_agent"]
       interval: 5s
@@ -251,5 +251,5 @@ volumes:
   gitea-data:
     name: agent-platform_gitea-data
     external: true
-  postgres-data:
+  postgres17-data:
   redis-data:
