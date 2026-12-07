@@ -160,7 +160,7 @@ def load_services(root: Path) -> list[ServiceSpec]:
     jar = agent / 'backend/app/target' / f'app-{version}.jar'
     services.append(ServiceSpec(
         key='agent', name='Agent', cwd=agent, root=root,
-        port=int(os.environ.get('SERVER_PORT', 8080)), health_path='/api/config',
+        port=int(os.environ.get('SERVER_PORT', 8080)), health_path='/actuator/health/readiness',
         command=(java, '-jar', str(jar)),
         build=(maven, '-f', str(pom), '-pl', 'backend/app', '-am', '-Dmaven.test.skip=true', 'package'),
         watch_paths=(agent / 'backend', pom),

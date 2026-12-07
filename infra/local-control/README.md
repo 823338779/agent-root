@@ -36,7 +36,7 @@ python .\infra\local-control\app.py
 | --- | --- | --- |
 | dbt-service | 8000 | `uv run <项目路径>/.venv/Scripts/python.exe -m dbt_metricflow_service.main`，通过 PATH 定位 uv，使用根 `.run` 中的工作目录和环境变量 |
 | Metric Platform | 8090 | 独立 Maven 构建生产 jar，然后使用 Java 启动 |
-| Agent | 8080 | 构建 `agent/backend/app` 及其 Maven 依赖，从 `agent` 目录启动 JAR，通过 `/api/config` 检查状态 |
+| Agent | 8080 | 构建 `agent/backend/app` 及其 Maven 依赖，从 `agent` 目录启动 JAR，通过 `/actuator/health/readiness` 检查就绪状态 |
 | Agent 前端 | 5173 | 在 `agent/frontend` 运行 `npm run dev`，Vite 将 `/api` 转发到后端 8080 端口 |
 | Metric Platform 前端 | 5174 | 原项目 `npm run dev`，固定端口及 strictPort |
 

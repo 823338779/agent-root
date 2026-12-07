@@ -138,7 +138,7 @@ class ConfigurationTest(unittest.TestCase):
         self.assertEqual(backend.command[-1], str(root / 'agent/backend/app/target/app-0.0.1-SNAPSHOT.jar'))
         self.assertEqual(backend.build[1:], ('-f', str(root / 'agent/pom.xml'), '-pl',
                                             'backend/app', '-am', '-Dmaven.test.skip=true', 'package'))
-        self.assertEqual(backend.health_url, 'http://127.0.0.1:8080/api/config')
+        self.assertEqual(backend.health_url, 'http://127.0.0.1:8080/actuator/health/readiness')
         frontend = services['agent-web']
         self.assertTrue(frontend.frontend)
         self.assertEqual(frontend.cwd, root / 'agent/frontend')
