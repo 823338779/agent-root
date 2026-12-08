@@ -7,6 +7,7 @@
 | [Data Agent](data-agent/) | 单用户 Agent 会话与执行、工具调用、长期记忆和对话界面。 |
 | [Data Agent V2](data-agent-v2/) | 重建后的 Data Agent 产品及其契约。 |
 | [Metric Platform](metric-platform/) | 受治理的数据源、数据集、字段、维度、指标、关系、语义 SQL 编译、指标查询，以及指标管理控制台。 |
+| [spring-ai-alibaba](spring-ai-alibaba/) | spring-ai-alibaba 源码 |
 
 三个项目均为 Git 子模块，拥有独立的构建与发布生命周期。根目录 POM 不得成为任一产品的父 POM。
 
