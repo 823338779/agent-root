@@ -2,40 +2,24 @@
 	path = metric-platform
 	url = https://github.com/823338779/metric_platform.git
 	branch = develop
-	ignore = all
 [submodule "metric_store"]
 	path = metric_store
 	url = https://github.com/823338779/metric_store.git
-	ignore = all
 [submodule "dbt-metricflow-service"]
 	path = dbt-metricflow-service
 	url = https://github.com/823338779/metric_platform-dbt-infra.git
-	ignore = all
 [submodule "Datus-agent"]
 	path = Datus-agent
 	url = https://github.com/Datus-ai/Datus-agent.git
-	ignore = all
 	branch = release/0.4.6
-; [submodule "data-agent"]
-; 	path = data-agent
-; 	url = https://github.com/823338779/data-agent-v3.git
-; 	branch = develop
-; 	ignore = all
-; [submodule "react-agent-chat"]
-; 	path = react-agent-chat
-; 	url = https://github.com/823338779/data-agent-v3.git
-; 	branch = spring-ai-data-agent
-; 	ignore = all
 [submodule "agent"]
 	path = agent
 	url = https://github.com/823338779/data-agent-v3.git
 	branch = runtime-impl
-	ignore = all
 [submodule "spring-ai-alibaba"]
 	path = spring-ai-alibaba
 	url = https://github.com/alibaba/spring-ai-alibaba.git
 	branch = main
-	ignore = all
 [submodule "auto-ontology"]
 	path = auto-ontology
 	url = https://github.com/NVIDIA/auto-ontology.git
