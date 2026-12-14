@@ -5,9 +5,11 @@
 [submodule "metric_store"]
 	path = metric_store
 	url = https://github.com/823338779/metric_store.git
+	branch = master
 [submodule "dbt-metricflow-service"]
 	path = dbt-metricflow-service
 	url = https://github.com/823338779/metric_platform-dbt-infra.git
+	branch = develop
 [submodule "Datus-agent"]
 	path = Datus-agent
 	url = https://github.com/Datus-ai/Datus-agent.git
