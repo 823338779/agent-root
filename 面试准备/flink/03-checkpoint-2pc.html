@@ -1,0 +1,551 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Flink 两阶段提交 · Doris 与 Hive 写入对照</title>
+<meta name="description" content="逐步演示 Flink Checkpoint、Barrier、预提交、状态快照与正式提交。对比 Doris 事务和 Hive 文件、分区提交，并在不同时间点模拟故障恢复。">
+<style>
+:root{
+  color-scheme:light;--bg:#f5f7fc;--paper:#fff;--soft:#f5f8fe;--ink:#142341;--sub:#4c5e79;--muted:#5c6d89;--rule:#dce4f0;--grid:#dfe7f5;
+  --blue:#2158d8;--pale:#e9f0ff;--d:#6945bd;--h:#007768;--warn:#ac4916;--alert:#fff4e9;
+  --line:#a2b7d9;--mono:ui-monospace,"SFMono-Regular",Menlo,Consolas,monospace;
+  font:16px/1.7 -apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;
+}
+:root[data-theme="dark"]{
+  color-scheme:dark;--bg:#101623;--paper:#182234;--soft:#1d2a40;--ink:#edf3ff;--sub:#c4d1e9;--muted:#a8bbd7;--rule:#334561;--grid:#2d3c54;--blue:#90b6ff;--pale:#273e68;--d:#c0a6ff;--h:#64dabe;--warn:#ffb47e;--alert:#402c23;--line:#5f7da7
+}
+*{box-sizing:border-box}
+body,h1,h2,h3,p,figure,pre{margin:0}
+body{background:var(--bg);color:var(--ink);font-variant-numeric:tabular-nums}
+::selection{background:var(--blue);color:var(--paper)}
+a{color:var(--blue);text-underline-offset:4px}
+button,select{font:inherit;color:inherit;cursor:pointer}
+button{display:inline-flex;align-items:center;justify-content:center;gap:7px;border:1px solid transparent;background:none;border-radius:8px;padding:0 13px;min-height:38px;font-weight:550;font-size:14px;white-space:nowrap}
+button:disabled{opacity:.4;cursor:default}
+button:hover:enabled{color:var(--blue);background:var(--pale)}
+:focus-visible{outline:3px solid var(--blue);outline-offset:3px}
+svg{display:block;flex-shrink:0}
+.i{height:18px;width:18px;fill:none;stroke:currentColor;stroke-width:1.9;stroke-linecap:round;stroke-linejoin:round}
+.wrap{width:min(1140px,92%);margin:auto}
+header{background:var(--paper);border-bottom:1px solid var(--rule)}
+header .wrap,.row,nav,.group,.brand,.heading,.call,.view,.checkpoint,.label,.caption,.sourceLinks{display:flex;align-items:center}
+header .wrap{height:64px;gap:26px}
+.brand{gap:11px;font-size:17px;font-weight:700}
+.brand span{border-left:1px solid var(--rule);padding-left:13px;color:var(--muted);font-size:14px;font-weight:500}
+nav{margin-left:auto;gap:28px;font-size:14px}
+nav a{text-decoration:none;color:var(--sub)}
+nav a:hover,nav a.current{color:var(--blue)}
+.square{padding:0;width:38px}
+.outline{border-color:var(--rule);background:var(--paper)}
+.primary,.primary:hover:enabled{background:#2158d8;color:white;border-color:#2158d8}
+.primary:hover:enabled{background:#1748bb}
+main{padding-bottom:46px}
+.intro{padding:32px 0 23px}
+h1,h2,h3{line-height:1.35;text-wrap:balance}
+h1{font-size:clamp(28px,3.1vw,40px);letter-spacing:-.025em}
+h1 span{color:var(--blue);margin-left:6px}
+.intro p{margin-top:8px;color:var(--sub)}
+section{scroll-margin-top:18px}
+.sim,.surface{background:var(--paper);border:1px solid var(--rule);border-radius:16px}
+.row,.heading{justify-content:space-between;gap:12px;flex-wrap:wrap}
+.toolbar{padding:18px 24px 10px}
+.group,.view{gap:6px}
+.view{padding:4px;background:var(--soft);border:1px solid var(--rule);border-radius:11px;gap:2px}
+.view button{min-height:32px;color:var(--sub);padding:0 16px}
+.view button[aria-pressed=true]{background:var(--paper);color:var(--blue);box-shadow:0 1px 4px #19356720}
+.view .i{width:16px}
+.d{color:var(--d)}.h{color:var(--h)}
+#next{color:var(--blue)}
+#play{margin-left:3px;min-width:111px}
+.track{display:grid;grid-template-columns:repeat(7,1fr);padding:12px 15px 17px}
+.track button{position:relative;flex-direction:column;gap:5px;padding:4px 0 1px;font-weight:500;color:var(--muted);line-height:1.5;border:0}
+.track button:before{content:"";position:absolute;top:17px;height:2px;background:var(--rule);left:-50%;right:50%}
+.track button:first-child:before{display:none}
+.track button.done:before,.track button[aria-current]:before{background:var(--blue)}
+.track button:hover:enabled{background:none}
+.num{z-index:1;display:grid;place-items:center;width:28px;height:28px;background:var(--paper);border:1px solid var(--rule);border-radius:50%;font:600 13px/1 var(--mono)}
+[aria-current] .num,.done .num{background:var(--blue);border-color:var(--blue);color:var(--paper)}
+[aria-current] .num{box-shadow:0 0 0 4px var(--pale)}
+.track button[aria-current]{color:var(--blue);font-weight:700}
+.track button:hover .num{border-color:var(--blue)}
+.canvas{background:radial-gradient(var(--grid) .85px,transparent 1px) center/16px 16px,var(--soft);border-block:1px solid var(--rule);padding:24px 4%}
+.flow{display:grid;grid-template-columns:17fr 14fr 17fr 17fr 35fr;align-items:center;max-width:1010px;margin:auto;min-height:192px}
+.actor{display:grid;justify-items:center;text-align:center;gap:3px}
+.actor strong,.dest strong{font-size:18px;line-height:1.5}
+.actor small,.dest small,.label,.call,.fine{font-size:13px;color:var(--muted)}
+.illustration{width:93px;height:82px;margin-bottom:6px}
+.wire{position:relative;color:var(--blue);text-align:center;align-self:center}
+.wire small{position:absolute;bottom:calc(50% + 8px);width:140%;left:-20%;font-size:13px;white-space:nowrap;font-weight:600}
+.wire svg{width:100%;height:20px;overflow:visible;stroke:var(--line);stroke-width:2;fill:none}
+.fork svg{height:112px}
+.wire path,.wire polyline{vector-effect:non-scaling-stroke}
+.wire .pulse{stroke:var(--blue);stroke-dasharray:6 7;animation:run 1.15s linear infinite}
+@keyframes run{to{stroke-dashoffset:-26}}
+.fork small{background:var(--soft);width:auto;left:29%;top:50%;transform:translate(-50%,-50%);bottom:auto;padding:0 4px}
+.targets{display:grid;gap:24px;padding-left:15px}
+.dest{display:flex;align-items:center;gap:14px;min-height:86px}
+.dest .illustration{width:76px;height:76px;margin:0}
+.dest small{display:block;font:13px/1.65 var(--mono);color:var(--sub);overflow-wrap:anywhere}
+.dest .status{display:flex;align-items:center;gap:5px;color:var(--muted);font-size:13px}
+.status .i{width:15px;height:15px}
+.status.visible{color:var(--h)}
+.flow[data-mode=d] .forH,.flow[data-mode=h] .forD,.sim[data-mode=d] .forH,.sim[data-mode=h] .forD{display:none}
+.flow:not([data-mode=both]) .fork small{top:30%;left:50%}
+.checkpoint{padding:12px 26px;background:var(--paper);border-bottom:1px solid var(--rule);gap:18px;flex-wrap:wrap;font-size:13px;color:var(--sub)}
+.checkpoint b{color:var(--blue);display:flex;align-items:center;gap:8px}
+.checkpoint span{padding-left:18px;border-left:1px solid var(--rule)}
+.checkpoint code{background:none;padding:0;font-weight:600;color:var(--ink);font-size:13px}
+.explain{padding:22px 28px 24px}
+h3,#title{font-size:20px}
+.explain .heading{margin-bottom:9px}
+.call{font:13px/1.5 var(--mono);color:var(--blue);overflow-wrap:anywhere}
+p{color:var(--sub)}
+.explain p,.lesson p,.compare,.answers,.recovery{font-size:15px}
+b,strong{font-weight:650}
+p strong{color:var(--ink)}
+.lanes{margin-top:13px;display:grid;grid-template-columns:repeat(2,1fr);gap:25px}
+.lanes p{border-top:1px solid var(--rule);padding-top:12px}
+.lanes b{margin-right:10px}
+.sim:not([data-mode=both]) .lanes{grid-template-columns:1fr}
+.read{margin-top:40px}
+.read>.heading{margin:0 0 16px}
+h2{font-size:25px}
+.recovery,.lesson,.answers{padding:24px 28px}
+.choices{display:flex;flex-wrap:wrap;gap:9px}
+.choices button{border:1px solid var(--rule);color:var(--sub)}
+.choices [aria-pressed=true],.choices button:hover:enabled{background:var(--alert);color:var(--warn);border-color:var(--warn)}
+.restore{display:grid;grid-template-columns:1fr 2.6fr;gap:26px;margin-top:23px;align-items:start}
+.restore aside{background:var(--soft);padding:18px;border-radius:10px}
+.restore aside strong{display:block;color:var(--blue);font-size:22px;line-height:1.4;margin:5px 0}
+#reason{margin-top:12px;font-weight:600;color:var(--ink)}
+.restore p+p{margin-top:8px}
+.restore b{margin-right:8px}
+#jump{padding:0 6px;color:var(--blue)}
+.compare{overflow:hidden}
+table{border-collapse:collapse;width:100%;text-align:left;table-layout:fixed}
+th,td{padding:15px 22px;vertical-align:top;overflow-wrap:anywhere;line-height:1.65}
+th:first-child{width:19%}
+thead{background:var(--soft);font-size:16px}
+tbody tr{border-top:1px solid var(--rule)}
+td{color:var(--sub)}
+code{font: .92em/1.6 var(--mono);color:var(--ink);background:var(--soft);border-radius:4px;padding:2px 4px;overflow-wrap:anywhere}
+.lesson{margin-top:16px}
+details+details{border-top:1px solid var(--rule)}
+summary{cursor:pointer;font-weight:600;padding:15px 0;list-style:none;display:flex;align-items:center;justify-content:space-between;gap:12px}
+summary::-webkit-details-marker{display:none}
+summary .i{color:var(--muted)}
+[open] summary .i{transform:rotate(90deg)}
+details p{margin-bottom:14px}
+.lesson,.answers{padding-block:6px}
+pre{background:#12213b;color:#e3ecff;padding:18px 20px;font:13px/1.85 var(--mono);white-space:pre-wrap;overflow-wrap:anywhere;border-radius:9px;margin:0 0 16px}
+pre em{color:#93d7c6;font-style:normal}
+footer{color:var(--muted);padding:29px 0 10px;font-size:13px}
+.sourceLinks{gap:5px 20px;flex-wrap:wrap;margin-top:9px}
+.sourceLinks a{text-decoration:none}
+.sourceLinks a:hover{text-decoration:underline}
+@media(max-width:950px){
+ .wrap{width:94%}.canvas{padding-inline:2%}.targets{padding-left:8px}.dest{gap:8px}.dest .illustration{width:58px}.wire small{font-size:12px}.actor small,.dest small{font-size:12px}.checkpoint{gap:10px}.checkpoint span{padding-left:10px}.brand span{display:none}
+}
+@media(max-width:760px){
+ header .wrap{height:55px;gap:10px}.brand{font-size:15px;gap:7px}nav{gap:14px;font-size:13px}nav a:nth-child(n+3){display:none}
+ .wrap{width:94%}.intro{padding:22px 4px 17px}.intro p{font-size:14px}
+ .toolbar{padding:14px 12px 6px;justify-content:center;gap:8px}.view{width:100%}.view button{flex:1;padding:0 6px;min-height:36px}
+ .group{width:100%;justify-content:space-between;gap:4px}.group button{padding:0 8px;min-height:42px}.group .square{width:34px}.group #play{min-width:0}
+ .track{padding:8px 4px 12px}.track button{white-space:normal;font-size:12px;line-height:1.3}.track .num{width:24px;height:24px}.track button:before{top:15px}
+ .track button .step-name{max-width:2.1em;min-height:2.6em;display:flex;align-items:center}
+ .canvas{padding:15px 3%}.flow{grid-template-columns:1fr 26% 1fr;row-gap:0}.actor .illustration{width:66px;height:59px;margin:0}.actor strong,.dest strong{font-size:15px}
+ .fork{grid-column:1/-1;height:54px}.fork svg{height:54px;margin:auto;width:100%}
+ .fork small,.flow:not([data-mode=both]) .fork small{top:50%;left:50%;font-size:12px}
+ .targets{grid-column:1/-1;grid-template-columns:1fr 1fr;gap:2px;padding:0}
+ .flow:not([data-mode=both]) .targets{grid-template-columns:1fr}
+ .dest{flex-direction:column;gap:0;text-align:center}.dest .illustration{width:55px;height:52px}.dest small{font-size:11px}.dest .status{justify-content:center;font-size:12px}
+ .checkpoint{padding:12px 15px;display:grid;grid-template-columns:1fr 1fr;gap:6px 10px;font-size:12px}.checkpoint span{padding:0;border:none}.checkpoint span:last-child{grid-column:1/-1}.checkpoint code{font-size:12px}
+ .explain,.recovery{padding:16px}.explain .heading{gap:4px}h3,#title{font-size:18px}.lanes,.restore{grid-template-columns:1fr;gap:12px}.read{margin-top:28px}h2{font-size:21px}.read>.heading{gap:6px;margin-bottom:10px}
+ .choices{display:grid;grid-template-columns:1fr 1fr;gap:7px}.choices button{font-size:13px;padding:0 3px;min-height:44px;white-space:normal}
+ .restore aside{padding:12px 15px}.restore aside strong{font-size:18px}.restore{margin-top:14px}
+ .compare,.lesson p,.answers,.explain p,.recovery{font-size:14px}table,tbody,thead,tr,th,td{display:block}thead{display:none}
+ th:first-child{width:auto;background:var(--soft);padding:10px 15px}td{padding:9px 15px}
+ td:before{content:"Doris";font-weight:700;color:var(--d);margin-right:9px}td:last-child:before{content:"Hive";color:var(--h)}
+ .lesson,.answers{padding-inline:16px}.fine{font-size:12px}
+}
+@media(max-width:385px){nav a:nth-child(2){display:none}.group button{font-size:12px;gap:3px}.actor small{font-size:11px}.view button{font-size:13px}}
+@media(prefers-reduced-motion:reduce){.wire .pulse{animation:none}}
+@media print{header,.toolbar,.choices,#jump,.wire .pulse{display:none}.wrap{width:100%}body{background:white}tr,.restore,.explain,details{break-inside:avoid}}
+</style>
+</head>
+<body>
+<svg xmlns="http://www.w3.org/2000/svg" aria-hidden="true" width="0" height="0" style="position:absolute">
+<defs>
+<symbol id="playIcon" viewBox="0 0 24 24"><path d="M6 4v16l14-8z" fill="currentColor"/></symbol>
+<symbol id="pause" viewBox="0 0 24 24"><path d="M8 5v14M16 5v14" stroke-width="4"/></symbol>
+<symbol id="right" viewBox="0 0 24 24"><path d="m9 5 7 7-7 7"/></symbol>
+<symbol id="left" viewBox="0 0 24 24"><path d="m15 5-7 7 7 7"/></symbol>
+<symbol id="reset" viewBox="0 0 24 24"><path d="M3 4v6h6M3 10a9 9 0 1 1 1 7"/></symbol>
+<symbol id="moon" viewBox="0 0 24 24"><path d="M21 13A9 9 0 0 1 11 3a9 9 0 1 0 10 10Z"/></symbol>
+<symbol id="sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1 1m12 12 1 1M5 19l1-1M18 6l1-1"/></symbol>
+<symbol id="cols" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M12 4v16"/></symbol>
+<symbol id="db" viewBox="0 0 24 24"><ellipse cx="12" cy="6" rx="8" ry="3"/><path d="M4 6v12c0 4 16 4 16 0V6M4 12c0 4 16 4 16 0"/></symbol>
+<symbol id="doc" viewBox="0 0 24 24"><path d="M5 3h9l5 5v13H5zM14 3v6h5M9 13h6m-6 4h5"/></symbol>
+<symbol id="save" viewBox="0 0 24 24"><path d="M12 3 2 8l10 5 10-5zM2 12l10 5 10-5M2 16l10 5 10-5"/></symbol>
+<symbol id="eye" viewBox="0 0 24 24"><path d="M2 12Q12 -3 22 12 12 27 2 12Z"/><circle cx="12" cy="12" r="3"/></symbol>
+<symbol id="closed" viewBox="0 0 24 24"><path d="M2 9q10 13 20 0M6 13l-2 3m8-1v4m6-6 2 3"/></symbol>
+<symbol id="check" viewBox="0 0 24 24"><path d="m5 12 5 5 9-10"/></symbol>
+<symbol id="kafkaArt" viewBox="0 0 96 84">
+<g stroke="#3264c8" stroke-width="1.8" stroke-linejoin="round">
+<g id="log"><path fill="#91b6ff" d="M10 20 48 4 86 20v10L48 47 10 30Z"/><path fill="#d5e6ff" d="M10 20 48 4 86 20 48 37Z"/><path fill="#578af0" d="M48 37 86 20v10L48 47Z"/><path d="M19 24v9m10-5v9m10-4v9m20-10v10m11-14v9m9-14v10"/></g>
+<use href="#log" y="32"/><use href="#log" y="16"/><use href="#log"/>
+<path d="m21 20 27-11 27 11-27 12Z" fill="#fff"/><path d="m33 15 27 12m-15-17 27 12M34 26l27-12"/></g></symbol>
+<symbol id="flinkArt" viewBox="0 0 96 84">
+<g stroke="#1f54ce" stroke-width="1.8" stroke-linejoin="round">
+<path fill="#88aeff" d="M5 48 48 28l43 20v9L48 78 5 57Z"/><path fill="#d4e3ff" d="M5 48 48 28l43 20-43 21Z"/><path fill="#5180ee" d="M48 69 91 48v9L48 78Z"/>
+<path fill="#7ea5ff" d="M15 23 48 7l33 16v22L48 61 15 45Z"/><path fill="#3569e5" d="m48 39 33-16v22L48 61Z"/><path fill="#edf4ff" d="M15 23 48 7l33 16-33 16Z"/>
+<path d="m22 34 19 9m-19-3 12 6" stroke="#fff" stroke-linecap="round"/><path d="M52 13 33 24l12 1-3 8 21-13-13 1z" fill="#3569e5"/>
+</g><circle cx="71" cy="40" r="2" fill="white"/><circle cx="64" cy="43.5" r="2" fill="white"/></symbol>
+<symbol id="dorisArt" viewBox="0 0 88 84">
+<g stroke="#7043c3" stroke-width="1.9">
+<g id="disk"><path d="M12 18v15c0 17 64 17 64 0V18" fill="#b9a1ff"/><path d="M49 44q21-1 26-10V20l-26 6" fill="#916ae7" stroke="none"/><ellipse cx="44" cy="18" rx="32" ry="12" fill="#e7deff"/><path d="m22 33 8 2" stroke="white" stroke-linecap="round" stroke-width="3"/></g>
+<use href="#disk" y="32"/><use href="#disk" y="16"/><use href="#disk"/>
+<ellipse cx="44" cy="18" rx="21" ry="7" stroke="#ad94f7" fill="#d8caff"/></g></symbol>
+<symbol id="hiveArt" viewBox="0 0 88 84">
+<g stroke="#087b6b" stroke-width="1.9" stroke-linejoin="round">
+<path d="m8 18 24-8 8 6 32-9 6 51-55 17L8 66Z" fill="#60bca8"/>
+<path d="M16 30 53 6l14 6 3 47-47 8Z" fill="#d4fff6"/>
+<path d="m26 23 39-15 10 6v39L26 69Z" fill="#f3fffb"/><path d="m65 8 1 10 9-4M35 28l24-9m-24 16 30-11"/>
+<path d="m8 18 15 19v38L8 66Z" fill="#45b098"/><path d="m23 37 57-17-2 38-55 17Z" fill="#97e4cf"/>
+<path d="m33 46 19-6v7l-19 6Z" fill="white"/></g></symbol>
+</defs>
+</svg>
+<header><div class="wrap">
+<div class="brand"><svg width="31" height="31" viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="9" fill="#2158d8"/><path d="m6 12 10-5 10 5-10 5z" fill="white"/><path d="m6 17 10 5 10-5M6 22l10 5 10-5" fill="none" stroke="#bcd5ff" stroke-width="2" stroke-linejoin="round"/></svg>Flink 面试笔记<span>第 3 讲 · 状态与容错</span></div>
+<nav aria-label="页面导航"><a href="#demo" class="current">流程演示</a><a href="#failure">故障恢复</a><a href="#compare">机制对照</a><a href="#quiz">面试自测</a></nav>
+<button class="square outline" id="theme" aria-label="切换深色模式"><svg class="i"><use href="#moon"/></svg></button>
+</div></header>
+<main class="wrap">
+<div class="intro"><h1>Flink 两阶段提交 <span>2PC</span></h1>
+<p>Flink 先把待提交信息写进快照。等全局 Checkpoint 成功后，Doris 提交事务，Hive 发布文件并按策略注册分区。</p></div>
+<section id="demo" class="sim" aria-label="提交过程交互演示">
+<div class="row toolbar">
+<div class="view" role="group" aria-label="选择下游">
+<button data-mode="both" aria-pressed="true"><svg class="i"><use href="#cols"/></svg>双端对照</button>
+<button data-mode="d" aria-pressed="false"><svg class="i d"><use href="#db"/></svg>Doris</button>
+<button data-mode="h" aria-pressed="false"><svg class="i h"><use href="#doc"/></svg>Hive</button>
+</div>
+<div class="group">
+<button id="resetBtn" class="square" aria-label="从头开始" title="从头开始"><svg class="i"><use href="#reset"/></svg></button>
+<button id="prev" class="outline"><svg class="i"><use href="#left"/></svg>上一步</button>
+<button id="next" class="outline">下一步<svg class="i"><use href="#right"/></svg></button>
+<button id="play" class="primary"><svg class="i"><use href="#playIcon"/></svg>自动播放</button>
+</div></div>
+<div class="track" role="group" aria-label="选择阶段"></div>
+<figure class="canvas" aria-label="Kafka 订单流、Flink 的处理状态与下游的可见性">
+<div class="flow" data-mode="both">
+<div class="actor"><svg class="illustration" aria-hidden="true"><use href="#kafkaArt"/></svg><strong>Kafka Source</strong><small id="source"></small></div>
+<div class="wire"><small id="input"></small><svg viewBox="0 0 140 20" preserveAspectRatio="none"><path d="M0 10H137"/><path id="inLine" d="M0 10H137"/><polyline points="130,4 138,10 130,16"/></svg></div>
+<div class="actor"><svg class="illustration" aria-hidden="true"><use href="#flinkArt"/></svg><strong id="actorName">Flink 算子</strong><small id="operator"></small></div>
+<div class="wire fork"><small id="output"></small><svg id="branches" preserveAspectRatio="none"></svg></div>
+<div class="targets">
+<div class="dest forD"><svg class="illustration" aria-hidden="true"><use href="#dorisArt"/></svg><div><strong class="d">Doris Sink</strong><small id="dState"></small><div class="status" id="dView"></div></div></div>
+<div class="dest forH"><svg class="illustration" aria-hidden="true"><use href="#hiveArt"/></svg><div><strong class="h">Hive Sink</strong><small id="hState"></small><div class="status" id="hView"></div></div></div>
+</div>
+</div></figure>
+<div class="checkpoint">
+<b><svg class="i"><use href="#save"/></svg>可恢复快照 <code id="cp"></code></b>
+<span>下一条 Offset <code id="offset"></code></span>
+<span>计数 <code id="count"></code></span>
+<span id="saved"></span>
+</div>
+<div class="explain" aria-live="polite" aria-atomic="true">
+<div class="heading"><h2 id="title"></h2><div id="call" class="call"></div></div>
+<p id="summary"></p>
+<div class="lanes"><p class="forD"><b class="d">Doris</b><span id="dExplain"></span></p><p class="forH"><b class="h">Hive</b><span id="hExplain"></span></p></div>
+</div>
+</section>
+<section id="failure" class="read">
+<div class="heading"><h2>发生故障，重放还是补交？</h2><button id="jump">回到对应步骤<svg class="i"><use href="#right"/></svg></button></div>
+<div class="surface recovery">
+<div class="choices" role="group" aria-label="选择宕机时机"></div>
+<div class="restore" aria-live="polite">
+<aside><div class="label">可恢复快照</div><strong id="recoverCp"></strong><p id="resume"></p></aside>
+<div><h3 id="action"></h3><p id="reason"></p><p><b class="d">Doris</b><span id="recoverD"></span></p><p><b class="h">Hive</b><span id="recoverH"></span></p></div>
+</div></div>
+</section>
+<section class="read" id="compare">
+<div class="heading"><h2>同一个 Checkpoint，两种提交方式</h2><span class="fine">两条独立的示例链路，不构成跨库事务</span></div>
+<div class="surface compare">
+<table aria-label="Doris 事务与 Hive 文件提交的差异">
+<thead><tr><th>关键问题</th><th class="d">Doris · Stream Load 2PC</th><th class="h">Hive · HDFS 新分区</th></tr></thead>
+<tbody>
+<tr><th>先写到哪里？</th><td>Sink 向 Doris 持续发送数据，用唯一的 Label 标记这次导入。Doris 为事务分配 TxnId。</td><td>Writer 向分区目录下的隐藏临时文件写入 Parquet 数据。一个分区可能有多个文件。</td></tr>
+<tr><th>预提交做了什么？</th><td><code>prepareCommit()</code> 结束本次请求并获取事务 ID。Doris 处于 <code>PRECOMMITTED</code>，查询还看不到记录。</td><td>写快照时滚动并关闭文件，生成 pending 文件的恢复信息。这一步在语义上相当于预提交，Hive 没有收到 XA Prepare 请求。</td></tr>
+<tr><th>快照保存什么？</th><td>Committer 保存待提交项，包括服务地址、库名和 TxnId。Writer 另外保存 Label 前缀、表名和子任务等信息。</td><td>按桶和 Checkpoint 保存文件恢复信息，包括临时路径与目标路径等。分区提交算子还维护自己的触发状态。</td></tr>
+<tr><th>谁执行 Commit？</th><td>Flink 的 Committer 接到完成通知，调用 <code>DorisCommitter.commit()</code>，用同一个 TxnId 提交。</td><td>Writer 收到完成通知后提交待发布文件。在本例的 HDFS 上，提交时把临时文件重命名为最终文件。</td></tr>
+<tr><th>什么时候能查？</th><td>事务从 <code>COMMITTED</code> 进入 <code>VISIBLE</code> 后，新查询能读到这批数据。</td><td>文件进入 finished 后可安全读取。通过 Hive 表查询新分区还要等 Metastore 注册。已有分区通常无需再注册。</td></tr>
+<tr><th>怎样避免写两次？</th><td>重放前清理遗留事务。补提交时复用原 TxnId，识别已提交的响应。Label 负责标识导入，不能替代事务提交。</td><td>恢复时依据文件句柄完成原目标文件的提交。已发布文件不再生成一份副本。文件发布和分区注册仍要分别核验。</td></tr>
+</tbody></table>
+</div>
+<div class="surface lesson">
+<details open><summary>preCommit、snapshotState 和 commit 的调用顺序<svg class="i"><use href="#right"/></svg></summary>
+<p><strong>preCommit 是准备下游结果，snapshotState 是记录如何恢复，commit 才让下游完成提交。</strong> 这三个动作的代码位置取决于接口。旧版 <code>TwoPhaseCommitSinkFunction</code> 在 <code>snapshotState()</code> 内调用 <code>preCommit()</code>。本例 Doris 使用 Sink V2，Hive 使用文件写入算子。</p>
+<pre><em>// Doris · Flink 1.18 + Connector 1.6.2，简化调用链</em>
+SinkWriterOperator.prepareSnapshotPreBarrier(42)
+  → flush(false) → DorisWriter.prepareCommit()
+  → 发出带有 TxnId 的 DorisCommittable
+DorisWriter.snapshotState(42)       <em>// 写入端恢复信息</em>
+CommitterOperator.snapshotState()   <em>// 待提交项随快照持久化</em>
+<em>// 等到全局 Checkpoint 42 完成</em>
+CommitterOperator.notifyCheckpointComplete(42)
+  → DorisCommitter.commit() → Doris 发布版本</pre>
+<pre><em>// Hive · Flink SQL 流式写入 HDFS，未开启文件合并</em>
+StreamingFileWriter.snapshotState()
+  → 按策略关文件 → 保存 pending 文件的恢复信息
+<em>// 等到全局 Checkpoint 42 完成</em>
+notifyCheckpointComplete(42)
+  → commitUpToCheckpoint(42) → HDFS rename
+  → 发出 PartitionCommitInfo
+PartitionCommitter 收齐写入任务的信息，判断分区是否满足提交条件
+  → metastore 注册新分区 → 按配置写入 _SUCCESS</pre>
+<p>这两条调用链只展示 Sink 侧。上游的 Source 和算子在各自的 Barrier 边界记录状态，任务之间可以并行做快照。写入端也能继续接收下一批数据，无需一直等到下游发布。</p>
+</details>
+<details><summary>快照保存在什么地方？为什么要等所有任务 ACK？<svg class="i"><use href="#right"/></svg></summary>
+<p>本例使用对齐式 Checkpoint。JobManager 的 Checkpoint Coordinator 触发 CP 42，Source 记下下一条要读的 Offset 并向下游发出 Barrier。多输入算子需要等各输入通道的 Barrier 对齐，才能为这次快照划清处理边界。</p>
+<p>各任务将状态持久化到配置的 Checkpoint 存储（如 HDFS），向协调器确认并上报状态句柄。协调器收齐所需的 ACK 并成功持久化全局元数据后，CP 42 才成为可恢复点。此时即使 Doris 还没有提交，Flink 也能恢复出要补交的 TxnId。</p>
+<p>示例中 Source 存的是下一条要读的 <code>200</code>。Flink 从快照恢复时使用其中的位点，Kafka 消费组对外显示的已提交位点不参与这次全局提交决策。</p>
+</details>
+<details><summary>Doris 的两次 HTTP 请求分别发了什么？<svg class="i"><use href="#right"/></svg></summary>
+<pre><em># 第一次，持续传数据。请求结束后返回预提交结果</em>
+PUT /api/dwd/orders/_stream_load
+label: orders_demo_0_42
+two_phase_commit: true
+
+<em>… 100 条订单数据 …</em>
+<em>返回节选  {"Status":"Success","TxnId":1002}</em>
+
+<em># 第二次，Flink 已确认 CP 42 成功，只提交原事务</em>
+PUT /api/dwd/_stream_load_2pc
+txn_id: 1002
+txn_operation: commit</pre>
+<p>上面省略了认证和格式等请求头。恢复时如果要取消尚未提交且需要重放的事务，同一接口可传 <code>txn_operation: abort</code>。已提交事务不能用这个操作撤销。</p>
+</details>
+<details><summary>搭建这两个例子，需要哪些配置？<svg class="i"><use href="#right"/></svg></summary>
+<pre><em>-- Flink SQL 会话，示例间隔</em>
+SET 'execution.checkpointing.interval' = '30 s';
+SET 'execution.checkpointing.mode' = 'EXACTLY_ONCE';
+
+<em>-- Doris 表 WITH 选项节选</em>
+'sink.enable-2pc' = 'true',
+'sink.enable.batch-mode' = 'false',
+'sink.label-prefix' = 'orders_demo'
+
+<em>-- Hive 分区表选项节选，按处理时间判断</em>
+'sink.partition-commit.trigger' = 'process-time',
+'sink.partition-commit.delay' = '0 s',
+'sink.partition-commit.policy.kind' = 'metastore,success-file'</pre>
+<p>示例假定 Kafka 可重放、快照存储可靠、从最新成功的快照恢复，且 Doris 事务仍可提交。不同 Doris 作业应使用唯一的 Label 前缀，恢复同一作业时保持稳定。检查事务超时、Label 保留时间与数量限制能否覆盖故障恢复时间。</p>
+<p>Hive 选择普通非 ACID 分区表，未开启自动合并。这里假定分区在本轮检查时已满足条件。若改成按分区时间触发，还要看 Watermark 和延迟配置。<code>_SUCCESS</code> 是可选标志，新分区的注册由 <code>metastore</code> 策略完成。对象存储的文件提交实现也可能不同。</p>
+</details>
+</div></section>
+<section id="quiz" class="read">
+<div class="heading"><h2>面试自测</h2><span class="fine">先口述答案，再点开核对</span></div>
+<div class="surface answers">
+<details><summary>Flink 就像 XA 事务管理器一样管理 Doris 和 Hive 吗？<svg class="i"><use href="#right"/></svg></summary>
+<p>可以类比协调过程。Checkpoint Coordinator 决定何时具备可恢复的一致性快照，具体提交由各 Sink 执行。Doris 提供真实的导入事务，Hive 普通文件表借助可恢复文件提交实现类似的两步效果。Kafka 使用可重放位点。三者没有共同加入一个 XA 全局事务。</p></details>
+<details><summary>CP 42 失败，作业仍在运行，要立即 abort 事务吗？<svg class="i"><use href="#right"/></svg></summary>
+<p>不能仅凭这次失败就删除待提交结果。作业没有回退，已经处理过的记录通常也不会重读。后续 CP 43 成功时，可以一并提交它覆盖的、仍未完成的早期结果。只有发生故障并从旧快照回退时，才需要区分哪些结果应放弃并重放。</p></details>
+<details><summary>三个并行子任务只提交了两个，还能说是 Exactly-Once 吗？<svg class="i"><use href="#right"/></svg></summary>
+<p>可以，前提是剩余结果能恢复并最终成功提交，而且重试不会重复生效。查询者可能短暂地只看到两个子任务的结果。Exactly-Once 约束的是故障恢复后每条输入对结果的影响次数，无法保证多个独立事务、文件或下游同时对外可见。</p></details>
+<details><summary>用半分钟讲清楚，快照和两阶段提交怎么配合？<svg class="i"><use href="#right"/></svg></summary>
+<p>Flink 先让下游准备好一批尚未发布的结果，把源位点、算子状态和待提交信息一起纳入同一个 Checkpoint。全局成功后，Doris 按 TxnId 提交，Hive 发布文件，新分区再按策略注册。全局成功前宕机，从旧快照重放。全局成功后宕机，从新快照恢复并幂等补交。因此同一批数据可以多次尝试，但只生效一次。</p></details>
+</div>
+</section>
+<footer>
+<p>示例基于 Flink 1.18 与 Doris Connector 1.6.2。为便于跟踪，按单 Kafka 分区、单写入子任务、同一批 100 条订单演示，编号和路径均为示例。正文可离线阅读，以下链接需要联网。</p>
+<div class="sourceLinks">
+<a href="https://nightlies.apache.org/flink/flink-docs-release-1.18/docs/concepts/stateful-stream-processing/">Flink 状态与快照</a>
+<a href="https://nightlies.apache.org/flink/flink-docs-release-1.18/api/java/org/apache/flink/api/common/state/CheckpointListener.html">Checkpoint 完成通知</a>
+<a href="https://doris.apache.org/zh-CN/docs/3.x/ecosystem/flink-doris-connector/">Doris Connector</a>
+<a href="https://doris.apache.org/zh-CN/docs/dev/key-features/load-transaction/">Doris 事务状态</a>
+<a href="https://nightlies.apache.org/flink/flink-docs-release-1.18/docs/connectors/table/hive/hive_read_write/">Hive 流式写入</a>
+<a href="https://nightlies.apache.org/flink/flink-docs-release-1.18/docs/connectors/table/filesystem/">文件与分区提交</a>
+</div>
+<div class="sourceLinks">
+<a href="https://github.com/apache/flink/blob/release-1.18/flink-streaming-java/src/main/java/org/apache/flink/streaming/runtime/operators/sink/SinkWriterOperator.java#L165-L205">SinkWriterOperator</a>
+<a href="https://github.com/apache/doris-flink-connector/blob/1.6.2/flink-doris-connector/src/main/java/org/apache/doris/flink/sink/writer/DorisWriter.java#L233-L289">DorisWriter</a>
+<a href="https://github.com/apache/flink/blob/release-1.18/flink-streaming-java/src/main/java/org/apache/flink/streaming/runtime/operators/sink/CommitterOperator.java#L107-L165">CommitterOperator</a>
+<a href="https://github.com/apache/doris-flink-connector/blob/1.6.2/flink-doris-connector/src/main/java/org/apache/doris/flink/sink/committer/DorisCommitter.java#L91-L147">DorisCommitter</a>
+<a href="https://github.com/apache/flink/blob/release-1.18/flink-connectors/flink-connector-hive/src/main/java/org/apache/flink/connectors/hive/HiveTableSink.java#L626-L704">HiveTableSink</a>
+<a href="https://github.com/apache/flink/blob/release-1.18/flink-connectors/flink-connector-files/src/main/java/org/apache/flink/connector/file/table/stream/StreamingFileWriter.java#L99-L155">StreamingFileWriter</a>
+<a href="https://github.com/apache/flink/blob/release-1.18/flink-connectors/flink-connector-files/src/main/java/org/apache/flink/connector/file/table/stream/PartitionCommitter.java#L138-L181">PartitionCommitter</a>
+<a href="https://github.com/apache/flink/blob/release-1.18/flink-streaming-java/src/main/java/org/apache/flink/streaming/api/functions/sink/filesystem/Bucket.java#L153-L164">Bucket 恢复</a>
+<a href="https://github.com/apache/flink/blob/release-1.18/flink-filesystems/flink-hadoop-fs/src/main/java/org/apache/flink/runtime/fs/hdfs/HadoopRecoverableFsDataOutputStream.java#L205-L267">HDFS 提交</a>
+</div>
+</footer>
+</main>
+<script>
+"use strict";
+const $ = s => document.querySelector(s);
+const all = s => [...document.querySelectorAll(s)];
+const icon = id => '<svg class="i" aria-hidden="true"><use href="#'+id+'"/></svg>';
+const put = (id,value) => {document.getElementById(id).textContent=value};
+const stages = [
+{
+ name:'持续写入', title:'100 条订单先写到哪里？', call:'write(record)',
+ input:'100 条订单', output:'持续写入', dState:'PREPARE', hState:'in-progress',
+ summary:'上一次成功的快照是 Checkpoint 41（简称 CP 41），Kafka 依次发出 Offset 100～199 的订单。Flink 算子边计数边转发，处理完 100 条后，下一条该读 200。此时可恢复快照里的位点仍是 100。',
+ d:'第一条记录到来时，Writer 开启 Stream Load，带上唯一 Label 和 two_phase_commit=true，随后持续发送订单。',
+ h:'Writer 在新分区 dt=2026-12-16 下打开隐藏临时文件，逐步写入 Parquet 数据。此时文件还在变化。'
+},
+{
+ name:'屏障到达',title:'Barrier 把这批订单和下一批分开',call:'triggerCheckpoint(42)',
+ input:'Barrier 42',output:'Barrier 42',dState:'PREPARE',hState:'in-progress',
+ summary:'JobManager 触发 CP 42。Source 记录下一条 Offset 200，在第 199 号记录之后插入 Barrier。算子处理完屏障前的数据，记录计数 100，再把屏障传向 Sink。这里采用对齐式快照。',
+ d:'屏障沿数据流到达 Writer，此前的 100 条订单属于本轮导入。此时还没有得到全局完成通知。',
+ h:'文件写入算子也在这个边界准备快照。Barrier 属于 Flink 内部控制事件，不会作为订单写进文件。'
+},
+{
+ name:'预提交',title:'第一阶段，准备好待提交的结果',call:'preCommit / prepareCommit',
+ input:'边界 200',output:'预提交',dState:'PRECOMMITTED · 1002',hState:'pending · part-0',
+ summary:'这一步让下游保留一份可以在稍后提交的结果。即使本地操作成功，CP 42 仍可能因为其他任务失败而无法完成。此时下游不能提前把这批订单当成最终结果。',
+ d:'DorisWriter.prepareCommit() 结束本次请求，收到 TxnId 1002 并生成待提交项。响应中的 Success 表示预提交成功。',
+ h:'在 snapshotState() 内按滚动策略关闭当前文件，得到待提交文件的恢复句柄。pending 是逻辑状态，临时文件名可以保持不变。'
+},
+{
+ name:'保存快照',title:'快照记住了哪些恢复信息？',call:'snapshotState(42) → ACK',
+ input:'Offset 200',output:'保存句柄',dState:'PRECOMMITTED · 1002',hState:'pending · part-0',
+ summary:'各任务持久化各自的状态，并向协调器发送 ACK。CP 42 包含 Source 的下一条 Offset 200、算子的计数 100，以及 Sink 待提交结果的标识。在全局确认前，恢复仍要用 CP 41。',
+ d:'Committer 把含 TxnId 1002 的待提交项写进状态。订单数据留在 Doris，快照只需记下如何找到并提交它。',
+ h:'快照保存待提交文件的恢复信息，如临时路径、最终路径和长度。订单数据留在 HDFS，无需复制到快照中。'
+},
+{
+ name:'全局完成',title:'CP 42 已完成，下游仍可能查不到',call:'notifyCheckpointComplete(42)',
+ input:'Offset 200',output:'完成通知',dState:'PRECOMMITTED · 1002',hState:'pending · part-0',
+ summary:'协调器收齐所需的 ACK，成功持久化全局快照元数据，通知相关任务。可恢复点从 CP 41 切换到 CP 42。这是故障处理的分界线。现在宕机，恢复后要从 200 继续，并补交已准备好的结果。',
+ d:'Flink 的 Committer 已具备提交事务 1002 的依据。JobManager 负责发通知，真正向 Doris 发请求的是 Committer。',
+ h:'文件写入算子可以提交截至 CP 42 的待发布文件。新分区尚未注册到 Hive Metastore。'
+},
+{
+ name:'正式提交',title:'第二阶段，把准备好的结果提交给下游',call:'commit / commitUpToCheckpoint',
+ input:'Offset 200',output:'Commit',dState:'COMMITTED · 1002',hState:'finished · part-0',
+ summary:'这一帧放大了下游提交与查询可见之间的时间差。即使故障发生在这两步之间，恢复时也要沿用已完成快照里的待提交信息，不能重新导入一批相同的订单。',
+ d:'Committer 向 _stream_load_2pc 发送 txn_id=1002 和 txn_operation=commit。这里截取事务已提交、版本尚未发布的时刻。',
+ h:'HDFS 将隐藏临时文件重命名为正式文件。Writer 输出分区提交信息。按路径可以读取文件，但 Hive 尚未登记这个新分区。'
+},
+{
+ name:'查询可见',title:'这 100 条订单终于能查到了',call:'VISIBLE / metastore',
+ input:'Offset 200',output:'可查询',dState:'VISIBLE · 1002',hState:'finished · 已注册',
+ summary:'两条示例链路都能读到 100 条订单。CP 42 是已保存的恢复点，里面仍保留当时的待提交信息，所以恢复逻辑必须能处理已经提交过的结果。实际作业中，各个下游的可见时间可能不同。',
+ d:'Doris 发布了该事务的数据版本，事务进入 VISIBLE。此时发起的新查询能看到本次导入的 100 条记录。',
+ h:'PartitionCommitter 收齐写入任务的信息且触发条件满足，按策略在 Metastore 注册新分区并写入 _SUCCESS。刷新元数据后可通过表查询。'
+}];
+const failures=[
+{
+ name:'写入过程中',step:0,action:'丢弃未完成的写入，重新消费',reason:'CP 42 还没有可用的下游恢复信息。',
+ d:'未结束的导入不能对外可见。重启时处理遗留事务，再由新的 Stream Load 接收重放的记录。',
+ h:'未完成的隐藏文件不应作为正式文件读取。从 CP 41 恢复并重新写入，遗留的临时文件可能需要清理。'
+},
+{
+ name:'预提交后，CP 未完成',step:3,action:'放弃本轮结果，重放 100 条',reason:'即使某个任务已写好快照并回复 ACK，CP 42 也还没有全局成功。',
+ d:'恢复到 CP 41 后，Writer 根据 Label 找到并中止遗留的预提交事务 1002，重放数据生成新的事务。',
+ h:'本轮 pending 文件没有进入已完成的快照，不会按 CP 42 发布。重放后生成新的文件，旧临时文件仍可能留在目录中。'
+},
+{
+ name:'CP 完成，尚未提交',step:4,action:'恢复待提交项，补交原结果',reason:'CP 42 包含了 100 条记录的处理进度。若直接跳过提交，这批订单就会缺失。',
+ d:'Committer 从状态中恢复 TxnId 1002，对同一个事务重试 Commit。前提是 Doris 尚未清理该事务。',
+ h:'根据 CP 42 的文件句柄调用 commitAfterRecovery()，完成原文件发布。随后仍需确认新分区的注册和标志文件状态。'
+},
+{
+ name:'已提交，确认丢失',step:5,action:'重复确认同一结果，防止重复写入',reason:'快照中保留的是待提交时的状态。恢复时必须允许外部系统已经完成提交。',
+ d:'继续提交相同的 TxnId。连接器将可识别的已提交响应视为成功，不重新上传 100 条记录。',
+ h:'按恢复句柄处理原文件。若重命名已完成，沿用原目标文件。单独核对 Metastore，避免把文件已发布误判为分区已注册。'
+},
+{
+ name:'仅 CP 失败',step:3,action:'作业继续运行，等待后续成功快照',reason:'这次没有宕机或回退。任务仍在消费数据，不能假定 Offset 100～199 会重放。',
+ d:'保留待提交项。如果 CP 43 成功，Committer 会处理截至 43 的待提交结果，包括 CP 42 遗留的事务。',
+ h:'Writer 保留尚未发布的文件。收到 CP 43 的完成通知后，按检查点编号提交它覆盖的 pending 文件，再按条件处理分区。'
+}];
+let step=0,mode='both',timer=null,scenario=0;
+const mobile=matchMedia('(max-width:760px)');
+function drawLines(){
+ const split=mode==='both',narrow=mobile.matches,svg=$('#branches');
+ const paths=narrow?(split?['M489 0V18Q489 27 473 27H165Q150 27 150 36V51','M471 27H466Q450 27 450 36V51']:['M489 0V18Q489 27 473 27H315Q300 27 300 36V51']):(split?['M0 56H112V11Q112 1 122 1H176','M112 56V101Q112 111 122 111H176']:['M0 56H176']);
+ const tips=narrow?(split?[150,450]:[300]):(split?[1,111]:[56]);
+ svg.setAttribute('viewBox',narrow?'0 0 600 54':'0 0 180 112');
+ svg.innerHTML=paths.map((path,i)=>'<path d="'+path+'"/>'+(step!==3&&step!==6?'<path class="pulse" d="'+path+'"/>':'')+'<path d="'+(narrow?'M'+(tips[i]-8)+' 45l8 7 8-7':'M169 '+(tips[i]-6)+'l8 6-8 6')+'"/>').join('');
+}
+function showFailure(index){
+ scenario=index;
+ const f=failures[index],old=index<2,continued=index===4;
+ all('.choices button').forEach((b,i)=>b.setAttribute('aria-pressed',i===index));
+ put('action',f.action);put('reason',f.reason);put('recoverD',f.d);put('recoverH',f.h);
+ put('recoverCp',continued?'CP 41 → CP 43':old?'CP 41':'CP 42');
+ put('resume',continued?'若下一次成功，无需恢复或重放。':old?'从 Offset 100 重读，计数从 0 恢复。':'从 Offset 200 继续，恢复计数 100。');
+}
+function render(){
+ const s=stages[step],done=step>=4;
+ $('#demo').dataset.mode=mode;$('.flow').dataset.mode=mode;
+ all('.view button').forEach(b=>b.setAttribute('aria-pressed',b.dataset.mode===mode));
+ all('.track button').forEach((b,i)=>{
+   if(i===step)b.setAttribute('aria-current','step');else b.removeAttribute('aria-current');
+   b.classList.toggle('done',i<step);b.firstElementChild.innerHTML=i<step?icon('check'):String(i+1);
+ });
+ $('#prev').disabled=step===0;$('#next').disabled=step===stages.length-1;
+ for(const key of ['input','output','title','summary','call','dState','hState'])put(key,s[key]);
+ put('source',step?'下一条 Offset 200':'Offset 100–199');
+ put('actorName',['Flink 算子','Flink 算子','Flink Writer','Flink 作业','JobManager','Flink Sink','Flink 作业'][step]);
+ put('operator',['计数 0 → 100','快照计数 100','准备本批结果','各任务上报 ACK','已确认 CP 42','执行下游提交','本批已发布'][step]);
+ $('.wire').style.visibility=step===4?'hidden':'visible';
+ put('dExplain',s.d);put('hExplain',s.h);
+ for(const dest of ['d','h']){
+  const v=$('#'+dest+'View'),visible=step===6;
+  v.classList.toggle('visible',visible);
+  v.innerHTML=icon(visible?'eye':'closed')+(visible?'已可查 · 100 条':step===5?(dest==='d'?'等待版本发布':'等待分区注册'):'查询不可见');
+ }
+ put('cp',done?'CP 42':'CP 41');put('offset',done?'200':'100');put('count',done?'100':'0');
+ put('saved',done?'快照内待提交项 '+(mode==='both'?'TxnId 1002 / part-0':mode==='d'?'TxnId 1002':'part-0'):'快照内无本批待提交项');
+ $('#inLine').setAttribute('class',step<2?'pulse':'');
+ if(mode!=='both' && step===2)put('call',mode==='d'?'DorisWriter.prepareCommit()':'StreamingFileWriter.snapshotState()');
+ if(mode!=='both' && step===5)put('call',mode==='d'?'DorisCommitter.commit()':'commitUpToCheckpoint(42)');
+ if(mode!=='both' && step===6)put('call',mode==='d'?'VISIBLE':'metastore');
+ if(mode!=='both' && step===6)put('summary','现在可以查到 100 条订单。CP 42 中仍保留快照时的待提交信息，所以故障恢复逻辑必须能处理已经提交过的结果。');
+ drawLines();showFailure([0,0,1,1,2,3,3][step]);playLabel();
+}
+function playLabel(){
+ $('#play').innerHTML=timer?icon('pause')+'暂停播放':icon('playIcon')+(step===6?'重新播放':'自动播放');
+}
+function stop(){clearInterval(timer);timer=null;playLabel()}
+function go(i){stop();step=Math.max(0,Math.min(i,stages.length-1));render()}
+$('.track').innerHTML=stages.map(s=>'<button><span class="num" aria-hidden="true"></span><span class="step-name">'+s.name+'</span></button>').join('');
+$('.choices').innerHTML=failures.map(f=>'<button>'+f.name+'</button>').join('');
+all('.track button').forEach((b,i)=>b.onclick=()=>go(i));
+all('.view button').forEach(b=>b.onclick=()=>{mode=b.dataset.mode;go(step)});
+all('.choices button').forEach((b,i)=>b.onclick=()=>{stop();showFailure(i)});
+$('#prev').onclick=()=>go(step-1);$('#next').onclick=()=>go(step+1);$('#resetBtn').onclick=()=>go(0);
+$('#play').onclick=()=>{
+ if(timer){stop();return}
+ if(step===6)go(0);
+ timer=setInterval(()=>{step++;if(step===6)stop();render()},7500);
+ playLabel();
+};
+$('#jump').onclick=()=>{
+ const selected=scenario;
+ go(failures[selected].step);showFailure(selected);
+ $('#demo').scrollIntoView({block:'start'});$('.track [aria-current]').focus({preventScroll:true});
+};
+$('#demo').addEventListener('keydown',e=>{
+ if(e.altKey||e.ctrlKey||e.metaKey||!['ArrowRight','ArrowLeft'].includes(e.key))return;
+ e.preventDefault();go(step+(e.key==='ArrowRight'?1:-1));$('.track [aria-current]').focus({preventScroll:true});
+});
+function theme(dark){
+ document.documentElement.dataset.theme=dark?'dark':'light';
+ const label=dark?'切换浅色模式':'切换深色模式';
+ $('#theme').innerHTML=icon(dark?'sun':'moon');$('#theme').setAttribute('aria-label',label);$('#theme').title=label;
+}
+$('#theme').onclick=()=>theme(document.documentElement.dataset.theme!=='dark');
+theme(matchMedia('(prefers-color-scheme: dark)').matches);
+mobile.addEventListener('change',drawLines);
+document.addEventListener('visibilitychange',()=>{if(document.hidden)stop()});
+all('footer a').forEach(a=>{a.target='_blank';a.rel='noopener noreferrer'});
+render();
+</script>
+</body>
+</html>

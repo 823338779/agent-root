@@ -1,0 +1,360 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Flink Checkpoint 的三条信号路径 · 第 3 讲</title>
+<meta name="description" content="通过 3 条并行流水线跟踪 Barrier、ACK、notifyCheckpointComplete，区分 Flink 快照完成、Doris 事务提交和数据可见。">
+<style>
+:root {
+  color-scheme:light dark;
+  --bg:#f5f7fc;--paper:#fff;--soft:#f6f9ff;--rule:#dce4f0;--dot:#d9e3f3;
+  --ink:#142341;--sub:#4c5e79;--blue:#2158d8;--pale:#e9f0ff;
+  --purple:#7041bf;--green:#007463;--orange:#aa4912;--alert:#fff4e8;
+  --mono:ui-monospace,"SFMono-Regular",Menlo,Consolas,monospace;
+  font:16px/1.7 -apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;
+}
+@media(prefers-color-scheme:dark) {
+  :root {--bg:#101623;--paper:#182234;--soft:#1d2a40;--rule:#384966;--dot:#344767;
+    --ink:#edf3ff;--sub:#b9c8e2;--blue:#91b6ff;--pale:#253f70;--purple:#c2a6ff;
+    --green:#63dac1;--orange:#ffb37e;--alert:#452e23}
+}
+*{box-sizing:border-box}
+body,h1,h2,h3,p,figure{margin:0}
+body{background:var(--bg);color:var(--ink);font-variant-numeric:tabular-nums}
+a{color:var(--blue);text-underline-offset:4px}
+a:hover{text-decoration-thickness:2px}
+button,summary{font:inherit;color:inherit;cursor:pointer}
+button{border:1px solid var(--rule);border-radius:8px;padding:7px 14px;background:var(--paper);font-weight:600;font-size:14px}
+button:disabled{opacity:.45;cursor:default}
+button:enabled:hover{background:var(--pale);color:var(--blue)}
+:focus-visible{outline:3px solid var(--blue);outline-offset:3px}
+.wrap{width:min(1120px,92%);margin:auto}
+header{background:var(--paper);border-bottom:1px solid var(--rule)}
+header .wrap,.flex,nav,.brand,.controls,.legend,.jm,.meter,footer{display:flex;align-items:center;gap:12px}
+header .wrap,.flex,footer{justify-content:space-between}
+header .wrap{height:64px}
+.brand{font-weight:700;font-size:17px}
+.brand span{border-left:1px solid var(--rule);padding-left:12px;font-weight:500;color:var(--sub);font-size:14px}
+nav{gap:24px;font-size:14px}
+nav a{text-decoration:none;color:var(--sub)}
+nav a:hover{color:var(--blue)}
+h1,h2,h3{line-height:1.35;text-wrap:balance}
+h1{font-size:clamp(28px,3.2vw,40px);letter-spacing:-.025em;margin:30px 0 8px}
+h1 span{color:var(--blue)}
+.lead{color:var(--sub);margin-bottom:22px}
+strong{color:var(--ink)}
+h2{font-size:23px;margin:32px 0 15px}
+code{font: .94em var(--mono);overflow-wrap:anywhere}
+.panel{background:var(--paper);border:1px solid var(--rule);border-radius:16px}
+section{scroll-margin-top:20px}
+.toolbar{padding:17px 22px 10px;flex-wrap:wrap}
+.toolbar h2{font-size:18px;margin:0}
+.controls{gap:7px}
+#next,#next:hover{color:white;background:#2158d8;border-color:#2158d8}
+#next:hover{background:#1947b9}
+#play{color:var(--blue);border-color:transparent}
+.steps{display:grid;grid-template-columns:repeat(6,1fr);padding:4px 13px 16px}
+.steps button{position:relative;display:flex;flex-direction:column;align-items:center;gap:5px;color:var(--sub);font-weight:500;border:none;padding:4px 0}
+.steps button:before{content:"";position:absolute;top:17px;height:2px;background:var(--rule);left:-50%;right:50%}
+.steps button:first-child:before{display:none}
+.steps b{z-index:1;width:28px;line-height:26px;border-radius:50%;border:1px solid var(--rule);background:var(--paper);font:600 13px/26px var(--mono)}
+.steps .done:before,.steps [aria-current]:before,.steps .done b,.steps [aria-current] b{background:#2158d8;color:white;border-color:#2158d8}
+.steps [aria-current] b{box-shadow:0 0 0 4px var(--pale)}
+.steps [aria-current]{color:var(--blue);font-weight:700}
+.steps button:hover:enabled{background:transparent}
+.canvas{background:radial-gradient(var(--dot) .9px,transparent 1px) center/16px 16px,var(--soft);border-block:1px solid var(--rule);padding:18px 3% 12px}
+.map{display:grid;grid-template-columns:repeat(3,1fr) .93fr;grid-template-rows:52px repeat(3,60px);row-gap:20px;position:relative}
+.jm,.meter,.task,.txn{border-radius:10px;background:var(--paper);border:1px solid var(--rule);position:relative;z-index:1}
+.jm{grid-column:1/4;background:var(--ink);color:var(--paper);padding:0 18px;gap:10px}
+.jm small{opacity:.85}
+.jm span,.meter span{margin-left:auto;font-weight:650;font-size:14px}
+.meter,.txn{margin-left:10%;display:flex;align-items:center;justify-content:space-between;padding:0 12px;font-size:14px}
+.meter{color:var(--purple);border:1px solid currentColor}
+.meter span{font:600 16px var(--mono)}
+.task{width:69%;margin:auto;text-align:center;align-self:stretch;display:grid;align-content:center;line-height:1.4;height:100%}
+.task b,.txn b{font:600 15px/1.55 var(--mono)}
+.task small,.txn small{color:var(--sub);font-size:13px}
+.task.active,.task.active small{color:var(--path);border-color:currentColor}
+.wait,.task.wait small,.txn.wait small{background:var(--alert);color:var(--orange);border-color:currentColor}
+.ok,.txn.ok small{color:var(--green);border-color:currentColor}
+#lines{position:absolute;inset:0;width:100%;height:100%;overflow:visible;pointer-events:none}
+.legend{font-size:13px;justify-content:center;flex-wrap:wrap;gap:5px 24px;margin-top:16px;color:var(--sub)}
+.legend b{font-size:18px;vertical-align:-1px;margin-right:5px}
+.blue{color:var(--blue)}.green{color:var(--green)}.purple{color:var(--purple)}
+.caption{padding:18px 24px 20px;min-height:136px}
+.caption h3{font-size:19px;margin:0 0 6px}
+.caption p,details p,td,.note{color:var(--sub)}
+.note{font-size:14px;margin:10px 3px 0}
+table{width:100%;border-spacing:0;text-align:left;font-size:15px}
+th,td{padding:14px 20px;border-bottom:1px solid var(--rule)}
+th{font-weight:600}
+thead th{font-size:13px;color:var(--sub)}
+tr:last-child td,tbody tr:last-child th{border:none}
+details{padding:14px 22px}
+details+details{border-top:1px solid var(--rule)}
+summary{font-weight:600}
+summary::marker{color:var(--blue)}
+details p{padding:10px 0 4px}
+blockquote{margin:0;padding:2px 0 2px 18px;border-left:4px solid var(--blue);line-height:1.9}
+footer{flex-wrap:wrap;padding:20px 0 32px;margin-top:30px;border-top:1px solid var(--rule);font-size:13px;color:var(--sub);justify-content:flex-start;gap:8px 19px}
+@media(max-width:880px){
+  .map{grid-template-columns:repeat(3,1fr) .86fr}
+  .txn,.meter{flex-direction:column;justify-content:center;line-height:1.4;padding:0}
+  .meter{gap:2px}.meter span{margin:0}
+  .jm small{display:none}
+  .brand span{display:none}
+  th,td{padding:12px}
+}
+@media(max-width:680px){
+  .wrap{width:94%}
+  header .wrap{height:55px}.brand{font-size:15px;gap:6px}
+  .brand svg{width:25px}nav{font-size:13px;gap:13px}nav a:first-child{display:none}
+  h1{margin-top:22px}h1 span{display:block}
+  .lead{font-size:15px}
+  .toolbar{gap:9px;padding:14px 12px 8px}
+  .toolbar h2{font-size:16px}.controls{gap:3px}
+  button{font-size:13px;padding:6px 9px}
+  .steps{padding:6px 3px 12px}.steps button{font-size:12px}
+  .canvas{padding:13px 2% 9px}
+  .map{grid-template-rows:50px repeat(3,55px);row-gap:16px;grid-template-columns:repeat(3,1fr) .9fr}
+  .task{width:77%}.task b,.txn b{font-size:clamp(10px,2.85vw,14px)}
+  .task small,.txn small,.meter,.meter span,.jm span{font-size:clamp(10px,2.95vw,13px)}
+  .jm{font-size:13px;padding:0 8px;gap:3px}.jm svg{display:none}
+  .legend{font-size:11px;gap:3px 10px;margin-top:10px}.legend b{margin-right:2px}
+  .caption{padding:16px;font-size:15px;min-height:195px}
+  .caption h3{font-size:17px}
+  h2{font-size:20px}
+  table,tbody,tr,td,th{display:block}thead{display:none}
+  tr{padding:12px 16px}tbody tr+tr{border-top:1px solid var(--rule)}
+  tbody td,tbody th{border:0;padding:2px 0}td:first-of-type{font-size:13px}
+  details{padding:14px 16px;font-size:15px}
+}
+@media(max-width:380px){
+  .steps span span{display:none}
+}
+@media print{
+  :root{color-scheme:light}
+  body{background:white}nav,.controls,.steps{display:none}
+  .wrap{width:100%}.panel,details,tr{break-inside:avoid}
+  .jm{border:1px solid;color:var(--ink);background:white}
+  .caption{min-height:0}
+}
+</style>
+</head>
+<body>
+<header><div class="wrap">
+  <div class="brand"><svg width="31" height="31" viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="9" fill="#2158d8"/><path d="m6 12 10-5 10 5-10 5z" fill="white"/><path d="m6 17 10 5 10-5M6 22l10 5 10-5" fill="none" stroke="#bcd5ff" stroke-width="2" stroke-linejoin="round"/></svg>Flink 面试笔记<span>第 3 讲 · 状态与容错</span></div>
+  <nav><a href="./03-checkpoint-2pc.html">Doris 与 Hive</a><a href="#signals">信号对照</a><a href="#questions">面试追问</a></nav>
+</div></header>
+<main class="wrap">
+  <h1>Flink Checkpoint <span>三条信号路径</span></h1>
+  <p class="lead">Barrier 沿数据流向下游传播。各 Task 直接向 JobManager 上报 ACK。快照全局完成后，JobManager 通过 RPC 分别通知相关任务。</p>
+  <section class="panel" aria-label="并行度为 3 的检查点演示">
+    <div class="flex toolbar">
+      <h2>Checkpoint 100</h2>
+      <div class="controls"><button id="play">自动播放</button><button id="prev">上一步</button><button id="next">下一步 →</button></div>
+    </div>
+    <div class="steps" aria-label="选择演示步骤">
+      <button><b>1</b>触发</button><button><b>2</b>Barrier</button><button><b>3</b><span><span>收集 </span>ACK</span></button>
+      <button><b>4</b><span><span>完成</span>通知</span></button><button><b>5</b><span><span>部分</span>可见</span></button><button><b>6</b><span><span>恢复</span>补交</span></button>
+    </div>
+    <figure>
+      <div class="canvas">
+        <div class="map">
+          <svg id="lines" aria-hidden="true"></svg>
+          <div class="jm"><svg width="23" height="23" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.6"><rect x="3" y="3" width="18" height="7" rx="2"/><rect x="3" y="14" width="18" height="7" rx="2"/><path d="M6 6.5h3M6 17.5h3"/></svg><b>JobManager</b><small>CheckpointCoordinator</small><span id="ack"></span></div>
+          <div class="meter"><b>Doris 可见</b><span id="visible"></span></div>
+        </div>
+        <div class="legend">
+          <span><b class="blue">→</b>Barrier</span>
+          <span><b class="green">↑</b>ACK</span>
+          <span><b class="purple">↓</b>RPC 下发</span>
+          <span><b class="purple">→</b>提交事务</span>
+        </div>
+      </div>
+      <figcaption class="caption" aria-live="polite" aria-atomic="true"><h3 id="title"></h3><p id="explain"></p></figcaption>
+    </figure>
+  </section>
+  <p class="note">示例采用一对一转发，Source、Map、Sink 各有 3 个并行实例。假设每路的 Writer 和 Committer 合为一个 Sink Task，三列之间不合链，共 9 个 Task。三路都向同一张 Doris 表写入数据，使用 Stream Load 2PC。各步骤是一次可能的执行顺序，实际任务可交错运行。</p>
+  <section id="signals">
+    <h2>同一次快照，三条路径</h2>
+    <div class="panel">
+      <table>
+        <thead><tr><th>信号</th><th>谁发给谁</th><th>接收方做什么</th></tr></thead>
+        <tbody>
+          <tr><th class="blue">Barrier</th><td>上游 Task → 下游 Task · 数据通道</td><td>标出快照边界，触发本地快照。Doris Writer 在此结束本轮写入并预提交。</td></tr>
+          <tr><th class="green">ACK</th><td>Task → JobManager · RPC</td><td>协调器按检查点编号汇总各任务的确认和状态句柄，等待本轮所需的确认全部到齐。</td></tr>
+          <tr><th class="purple"><code>notifyCheckpointComplete</code></th><td>JobManager → TaskManager · RPC</td><td>TaskManager 找到目标 Task 并触发算子回调。Committer 据此向 Doris 提交待处理的事务。</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </section>
+  <section id="questions">
+    <h2>面试追问</h2>
+    <div class="panel">
+      <details><summary>只收到 8 个 ACK 和只提交了 2 笔事务，有什么区别？</summary>
+        <p>缺一个必需的 ACK，CP 100 就不能完成。如果等到超时，这次快照失败，前两路不会因 CP 100 而提交。若作业继续运行，后续成功的快照可以覆盖这批待提交结果。若此时作业重启，则从最近成功的快照恢复。</p>
+        <p>若 CP 100 已经成功，且两笔事务已经提交，第三笔失败不会撤销 CP 100。恢复时应利用快照里的待提交信息重试，并正确识别已经成功的事务。即使三笔都已提交，Doris 仍可能在发布数据版本。</p>
+      </details>
+      <details><summary>并行度为 3，每轮一定有 9 个 ACK、3 笔事务吗？</summary>
+        <p>ACK 按参与本次快照的执行任务统计。图中三列各有三个 Task，所以需要九个任务确认。若每条流水线的三个算子都合为一个 Task，且没有额外任务，则只需三个任务确认。算子协调器等组件的确认另计。</p>
+        <p>Doris 流式写入按有数据的子任务和目标表组织请求。单表场景下，如果第三路整轮没有数据，它仍要确认快照，但不新开导入事务。多表写入时，一个子任务也可能产生多笔事务。</p>
+      </details>
+      <details><summary>如果第三路错过完成通知，数据还能提交吗？</summary>
+        <p>Flink 尽力发送完成通知，允许某次回调被跳过。收到后续成功检查点的通知时，Committer 会处理截至该编号的待提交项。若任务失败，也可从最新成功快照恢复并补交。若 Doris 已把预提交事务超时回滚，直接补交就会失败，需要核对事务状态和数据缺口。</p>
+      </details>
+      <details><summary>为什么开了 Exactly Once，查询仍可能只看到两路数据？</summary>
+        <p>三笔事务有各自的事务 ID。Doris 保证单笔事务原子可见，三个独立事务的可见时间可以不同。在源可重放、快照可恢复、外部事务可重试且最终提交成功的前提下，每条记录最终只生效一次。如果要求整批同时可查，还需要统一的发布机制。</p>
+      </details>
+    </div>
+  </section>
+  <h2>30 秒口述</h2>
+  <blockquote>JobManager 先触发 Source，Source 把 Barrier 插入数据流。各 Task 做完自己的快照后直接回复 ACK。协调器收齐确认并持久化全局快照后，通过 RPC 通知各任务。Sink 的 Committer 收到通知后才提交 Doris 事务。所以快照成功说明 Flink 有了恢复点，三笔事务什么时候可见，还要看各自的提交和版本发布进度。</blockquote>
+  <footer>
+    <b>Flink 1.20 源码与文档</b>
+    <a href="https://flink.apache.org/2022/07/11/flip-147-support-checkpoints-after-tasks-finished-part-two/">Barrier 传播</a>
+    <a href="https://github.com/apache/flink/blob/release-1.20/flink-runtime/src/main/java/org/apache/flink/runtime/checkpoint/CheckpointCoordinator.java#L1574-L1593">协调器下发通知</a>
+    <a href="https://github.com/apache/flink/blob/release-1.20/flink-runtime/src/main/java/org/apache/flink/runtime/taskexecutor/TaskExecutor.java#L1110-L1130">TaskExecutor 接收</a>
+    <a href="https://nightlies.apache.org/flink/flink-docs-release-1.20/api/java/org/apache/flink/api/common/state/CheckpointListener.html">回调语义</a>
+    <a href="https://github.com/apache/flink/blob/release-1.20/flink-streaming-java/src/main/java/org/apache/flink/streaming/runtime/operators/sink/CommitterOperator.java#L118-L175">恢复与补交</a>
+    <a href="https://github.com/apache/doris-flink-connector/blob/master/flink-doris-connector/flink-doris-connector-base/src/main/java/org/apache/doris/flink/sink/writer/DorisWriter.java#L180-L254">Doris Writer</a>
+    <a href="https://github.com/apache/doris-flink-connector/blob/master/flink-doris-connector/flink-doris-connector-base/src/main/java/org/apache/doris/flink/sink/committer/DorisCommitter.java#L94-L165">Doris Committer</a>
+  </footer>
+</main>
+<script>
+const $ = selector => document.querySelector(selector);
+const steps = [
+  {
+    title:'协调器先通知三个 Source',
+    explain:'JobManager 为本轮分配编号 100，通过 RPC 触发三个 Source。此时数据仍在流动。每个有数据的 Sink 在收到第一条记录时已经开始写入 Doris，无需等 Barrier 到来。',
+    tasks:['收到触发','处理记录','持续写入'], tx:['写入中','写入中','写入中'], ack:0
+  },
+  {
+    title:'Barrier 沿数据通道逐级传播',
+    explain:'Source 在数据流中插入编号为 100 的 Barrier。每条流水线依次经过 Map 和 Sink。Writer 在快照边界结束本轮 Stream Load，得到预提交事务 ID，交给 Committer 保存。图中三笔数据此时都不可见。各任务的 ACK 可以交错到达，这里假设协调器尚未收到。',
+    tasks:['发出屏障','转发屏障','预提交'], tx:['已预提交','已预提交','已预提交'], ack:0
+  },
+  {
+    title:'还差一个 ACK，协调器继续等待',
+    explain:'Source、Map 和前两个 Sink 已直接向协调器确认。Sink-2 的事务虽已预提交，但它的快照还在保存。只要缺少这个 ACK，CP 100 就不能完成。若最终超时，本轮快照失败。',
+    tasks:['已确认','已确认','已确认'], tx:['已预提交','已预提交','已预提交'], ack:8
+  },
+  {
+    title:'收齐 ACK 后，通过 RPC 分别通知各任务',
+    explain:'Sink-2 的 ACK 到达，协调器收齐确认并成功保存全局快照元数据。JobManager 通过目标 Task 所在的 TaskManager 触发 notifyCheckpointComplete(100)。Sink 无需等 Map 转发通知。此时 CP 100 已可用于恢复。',
+    tasks:['收到通知','收到通知','收到通知'], tx:['待提交','待提交','待提交'], ack:9
+  },
+  {
+    title:'快照已完成，查询暂时只看到两路结果',
+    explain:'前两路的 Committer 分别发出提交请求，Doris 已发布对应版本。第三路在发出请求前宕机。此时 CP 100 仍然有效，前两笔也不会回滚。三个独立事务可以先后对查询可见。',
+    tasks:['快照完成','快照完成','已提交'], tx:['已可见','已可见','待提交'], ack:9, visible:2
+  },
+  {
+    title:'从 CP 100 恢复，补交第三笔事务',
+    explain:'恢复后，Committer 根据快照里的事务 ID 处理待提交项，识别前两笔已经成功。假设第三笔预提交事务仍有效，补交并完成版本发布后，三路数据都可见。重复尝试提交同一事务不会重复写入这批数据。',
+    tasks:['已恢复','已恢复','已确认'], tx:['已可见','已可见','已可见'], ack:9, visible:3
+  }
+];
+const map = $('.map'), buttons = [...document.querySelectorAll('.steps button')];
+const tasks = [], txns = [];
+function makeNode(label, kind) {
+  const node = document.createElement('div');
+  node.className = kind;
+  node.innerHTML = '<b>'+label+'</b><small></small>';
+  map.append(node);
+  return node;
+}
+for (let lane=0; lane<3; lane++) {
+  tasks.push(['Source','Map','Sink'].map(name=>makeNode(name+'-'+lane,'task')));
+  txns.push(makeNode('Txn '+(101+lane),'txn'));
+}
+let step=0, timer;
+function draw() {
+  const origin=map.getBoundingClientRect();
+  const rect=el=>{
+    const r=el.getBoundingClientRect();
+    return {left:r.left-origin.left,right:r.right-origin.left,
+            mid:r.top-origin.top+r.height/2,bottom:r.bottom-origin.top};
+  };
+  const colors=['purple','blue','green','purple','purple','purple'];
+  const color='var(--'+colors[step]+')';
+  map.style.setProperty('--path',color);
+  const top=rect($('.jm')).bottom;
+  const w=rect($('.jm')).right/3;
+  const small=origin.width<600;
+  const size=small?4:6;
+  let svg='<defs><marker id="arrow" markerWidth="6" markerHeight="6" refX="5" refY="3" orient="auto" markerUnits="userSpaceOnUse"><path d="M0 0 6 3 0 6Z" fill="'+color+'"/></marker></defs>';
+  function wire(d, rpc=false){
+    svg+='<path d="'+d+'" fill="none" stroke="'+color+'" stroke-width="'+(small?1.25:1.8)+'" marker-end="url(#arrow)"'+(rpc?' stroke-dasharray="4 3"':'')+'/>';
+  }
+  tasks.forEach((row,lane)=>{
+    row.forEach((node,col)=>{
+      const r=rect(node);
+      if(node.classList.contains('active') && [0,2,3].includes(step)) {
+        // Each route terminates at the TaskManager for one task. No intermediate hop.
+        const x=w*col+w*(small ? [0.18,0.096,0.032][lane] : 0.038*(3-lane));
+        const end=r.left+size*1.5;
+        const y=r.mid-node.offsetHeight/2-2;
+        const d=step===2 ? 'M'+end+' '+y+' v-7 H'+x+' V'+(top+2) :
+          'M'+x+' '+(top+1)+' V'+(y-7)+' H'+end+' V'+y;
+        wire(d,true);
+      }
+      if((step===1 && col<2) || (col===2 && ((step===4 && lane<2) || (step===5 && lane===2)))) {
+        const target=rect(col<2 ? row[col+1] : txns[lane]);
+        wire('M'+(r.right+2)+' '+r.mid+' H'+(target.left-2));
+      }
+    });
+  });
+  $('#lines').innerHTML=svg;
+}
+function show(i){
+  step=i;
+  const s=steps[i];
+  buttons.forEach((btn,n)=>{
+    btn.classList.toggle('done',n<i);
+    if(n===i) btn.setAttribute('aria-current','step');
+    else btn.removeAttribute('aria-current');
+  });
+  $('#ack').textContent='ACK '+s.ack+'/9'+(s.ack===9?' · 已完成':'');
+  $('#visible').textContent=(s.visible||0)+'/3';
+  $('#title').textContent=s.title;
+  $('#explain').textContent=s.explain;
+  $('#prev').disabled=i===0;
+  $('#next').textContent=i===5?'回到开头':'下一步 →';
+  tasks.forEach((row,lane)=>{
+    row.forEach((node,col)=>{
+      const last=lane===2 && col===2;
+      const wait=last && (i===2 || i===4);
+      const active=!wait && (i===0?col===0:i<=3 || (col===2 && (i===4 || last)));
+      node.className='task'+(wait?' wait':active?' active':'');
+      node.lastChild.textContent=wait?(i===2?'保存中':'宕机'):last && i===5?'已补交':s.tasks[col];
+    });
+    const txn=txns[lane];
+    txn.lastChild.textContent=s.tx[lane];
+    txn.className='txn'+(lane<s.visible?' ok':i===4?' wait':'');
+  });
+  draw();
+  if(i===5) stopPlay();
+}
+function stopPlay(){
+  clearInterval(timer);
+  timer=null;
+  $('#play').textContent='自动播放';
+}
+function jump(i){stopPlay();show(i)}
+buttons.forEach((button,i)=>button.onclick=()=>jump(i));
+$('#next').onclick=()=>jump((step+1)%steps.length);
+$('#prev').onclick=()=>jump(Math.max(0,step-1));
+$('#play').onclick=()=>{
+  if(timer){stopPlay();return}
+  if(step===5)show(0);
+  $('#play').textContent='暂停播放';
+  timer=setInterval(()=>show(step+1),5500);
+};
+document.addEventListener('visibilitychange',()=>{if(document.hidden)stopPlay()});
+show(0);
+new ResizeObserver(draw).observe(map);
+</script>
+</body>
+</html>
