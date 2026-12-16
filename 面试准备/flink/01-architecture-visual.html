@@ -1,0 +1,806 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="description" content="Flink 第 1 讲交互图解：JM/TM 架构与 Slot 共享、部署模式、Flink on K8s 全链路、并行计算路由与 KeyGroup 无损扩缩容机制。" />
+  <title>Flink 第 1 讲交互图解 · 核心架构、K8s、并行计算与 KeyGroup</title>
+  <style>
+    :root {
+      --bg: #f6f8fb;
+      --surface: #ffffff;
+      --surface-subtle: #f1f5f9;
+      --surface-hover: #e9eef5;
+      --border: #dfe5ef;
+      --border-strong: #cbd5e1;
+      --text: #0f172a;
+      --text-secondary: #475569;
+      --text-muted: #64748b;
+
+      --primary: #2563eb;
+      --primary-soft: rgba(37, 99, 235, 0.08);
+      --primary-border: rgba(37, 99, 235, 0.35);
+      --primary-fg: #ffffff;
+
+      --warning: #c26d0a;
+      --warning-soft: rgba(217, 119, 6, 0.09);
+      --warning-border: rgba(217, 119, 6, 0.38);
+
+      --success: #047857;
+      --success-soft: rgba(5, 150, 105, 0.09);
+      --success-border: rgba(5, 150, 105, 0.38);
+
+      --shadow-sm: 0 1px 2px rgba(15, 23, 42, 0.04);
+      --shadow-md: 0 4px 14px rgba(15, 23, 42, 0.05), 0 1px 3px rgba(15, 23, 42, 0.04);
+      --radius-lg: 14px;
+      --radius-md: 10px;
+      --radius-sm: 6px;
+
+      --font-sans: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+      --font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace;
+    }
+
+    [data-theme="dark"] {
+      --bg: #0d1117;
+      --surface: #151b23;
+      --surface-subtle: #1c2430;
+      --surface-hover: #222c3a;
+      --border: #283344;
+      --border-strong: #37465c;
+      --text: #eef2f6;
+      --text-secondary: #a7b4c6;
+      --text-muted: #7f8ea3;
+
+      --primary: #3b82f6;
+      --primary-soft: rgba(59, 130, 246, 0.14);
+      --primary-border: rgba(59, 130, 246, 0.48);
+      --primary-fg: #ffffff;
+
+      --warning: #f59e0b;
+      --warning-soft: rgba(245, 158, 11, 0.13);
+      --warning-border: rgba(245, 158, 11, 0.45);
+
+      --success: #10b981;
+      --success-soft: rgba(16, 185, 129, 0.13);
+      --success-border: rgba(16, 185, 129, 0.45);
+
+      --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.25);
+      --shadow-md: 0 6px 18px rgba(0, 0, 0, 0.32);
+    }
+
+    *, *::before, *::after { box-sizing: border-box; }
+
+    html, body {
+      margin: 0;
+      padding: 0;
+      background: var(--bg);
+      color: var(--text);
+      font-family: var(--font-sans);
+      font-size: 14px;
+      line-height: 1.6;
+      -webkit-font-smoothing: antialiased;
+      transition: background-color 0.2s ease, color 0.2s ease;
+    }
+
+    .page {
+      max-width: 1080px;
+      margin: 0 auto;
+      padding: 24px 20px 44px;
+      display: flex;
+      flex-direction: column;
+      gap: 24px;
+    }
+
+    .header {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 14px;
+      padding-bottom: 16px;
+      border-bottom: 1px solid var(--border);
+    }
+
+    .header h1 {
+      margin: 0;
+      font-size: 21px;
+      font-weight: 700;
+      letter-spacing: -0.02em;
+    }
+
+    .header-sub {
+      margin: 4px 0 0;
+      font-size: 13px;
+      color: var(--text-secondary);
+    }
+
+    .btn {
+      appearance: none;
+      border: 1px solid var(--border);
+      background: var(--surface);
+      color: var(--text);
+      font-family: var(--font-sans);
+      font-size: 13px;
+      font-weight: 500;
+      padding: 7px 13px;
+      border-radius: 8px;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      box-shadow: var(--shadow-sm);
+      transition: all 0.15s ease;
+    }
+
+    .btn:hover {
+      background: var(--surface-hover);
+      border-color: var(--border-strong);
+    }
+
+    .card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-lg);
+      padding: 18px 20px;
+      box-shadow: var(--shadow-md);
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+    }
+
+    .card-head {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: baseline;
+      justify-content: space-between;
+      gap: 8px;
+    }
+
+    .card-title-wrap {
+      display: flex;
+      align-items: center;
+      gap: 9px;
+      flex-wrap: wrap;
+    }
+
+    .section-tag {
+      font-family: var(--font-mono);
+      font-size: 11px;
+      font-weight: 700;
+      padding: 2px 8px;
+      border-radius: 5px;
+      background: var(--primary-soft);
+      color: var(--primary);
+      border: 1px solid var(--primary-border);
+    }
+
+    .card h2 {
+      margin: 0;
+      font-size: 16px;
+      font-weight: 700;
+    }
+
+    .card-meta {
+      font-family: var(--font-mono);
+      font-size: 12px;
+      color: var(--text-muted);
+    }
+
+    .tab-row {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      padding-bottom: 12px;
+      border-bottom: 1px solid var(--border);
+    }
+
+    .tab-group {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+    }
+
+    .tab-btn {
+      appearance: none;
+      border: 1px solid var(--border);
+      background: var(--surface-subtle);
+      color: var(--text-secondary);
+      font-family: var(--font-sans);
+      font-size: 12.5px;
+      font-weight: 600;
+      padding: 6px 12px;
+      border-radius: 7px;
+      cursor: pointer;
+      transition: all 0.15s ease;
+    }
+
+    .tab-btn:hover {
+      background: var(--surface-hover);
+      color: var(--text);
+    }
+
+    .tab-btn.active {
+      background: var(--primary);
+      border-color: var(--primary);
+      color: var(--primary-fg);
+    }
+
+    .svg-wrap {
+      width: 100%;
+      overflow-x: auto;
+      padding: 4px 0;
+    }
+
+    .svg-wrap svg {
+      width: 100%;
+      min-width: 600px;
+      height: auto;
+      display: block;
+    }
+
+    .callout {
+      background: var(--surface-subtle);
+      border: 1px solid var(--border);
+      border-left: 3.5px solid var(--primary);
+      border-radius: var(--radius-md);
+      padding: 11px 14px;
+      font-size: 13px;
+      color: var(--text-secondary);
+      line-height: 1.65;
+    }
+
+    .callout strong { color: var(--text); }
+
+    .kg-grid {
+      display: grid;
+      grid-template-columns: repeat(8, minmax(0, 1fr));
+      gap: 8px;
+      font-family: var(--font-mono);
+      text-align: center;
+    }
+
+    .kg-cell {
+      border-radius: var(--radius-sm);
+      border: 1.5px solid var(--border-strong);
+      background: var(--surface-subtle);
+      padding: 7px 4px;
+      font-size: 12.5px;
+      font-weight: 700;
+    }
+
+    .st-grid {
+      display: grid;
+      gap: 10px;
+      font-family: var(--font-mono);
+      text-align: center;
+    }
+
+    .st-box {
+      border-radius: var(--radius-md);
+      border: 1.5px solid var(--border-strong);
+      background: var(--surface-subtle);
+      padding: 10px 8px;
+      font-size: 12.5px;
+    }
+
+    .c-0 { border-color: var(--primary); color: var(--primary); }
+    .c-1 { border-color: var(--success); color: var(--success); }
+    .c-2 { border-color: var(--warning); color: var(--warning); }
+    .c-3 { border-color: var(--text-secondary); color: var(--text); }
+
+    .two-col {
+      display: grid;
+      grid-template-columns: repeat(2, 1fr);
+      gap: 10px;
+    }
+
+    .info-box {
+      background: var(--surface-subtle);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-md);
+      padding: 11px 13px;
+      font-size: 12.5px;
+      color: var(--text-secondary);
+    }
+
+    .info-box strong {
+      display: block;
+      color: var(--text);
+      margin-bottom: 4px;
+      font-size: 13px;
+    }
+
+    code {
+      font-family: var(--font-mono);
+      font-size: 12px;
+      background: var(--surface);
+      padding: 1px 5px;
+      border-radius: 4px;
+      border: 1px solid var(--border);
+    }
+
+    @media (max-width: 720px) {
+      .two-col { grid-template-columns: 1fr; }
+      .kg-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+    }
+  </style>
+</head>
+<body>
+  <main class="page">
+    <header class="header">
+      <div>
+        <h1>Flink 第 1 讲交互图解：核心架构、K8s、并行计算与 KeyGroup</h1>
+        <p class="header-sub">面向数仓 / 数据平台开发 · 配套笔记：01-architecture-and-deployment.md</p>
+      </div>
+      <button id="btn-theme" type="button" class="btn">🌙 暗色</button>
+    </header>
+
+    <!-- MODULE 1: JM/TM + Slot + Operator Chain -->
+    <section class="card" aria-label="图 1：JM/TM 核心架构与 Slot 共享">
+      <div class="card-head">
+        <div class="card-title-wrap">
+          <span class="section-tag">图 1</span>
+          <h2>JobManager × TaskManager、Slot 共享与 Operator Chain</h2>
+        </div>
+        <span class="card-meta">最少 Slot 数 = 算子最大并行度</span>
+      </div>
+      <div class="tab-row">
+        <div class="tab-group">
+          <button data-m1="arch" type="button" class="tab-btn m1-btn">1. JM × TM 核心架构</button>
+          <button data-m1="slot" type="button" class="tab-btn m1-btn">2. Slot 共享与 Operator Chain</button>
+        </div>
+      </div>
+      <div id="m1-svg" class="svg-wrap"></div>
+      <div id="m1-note" class="callout"></div>
+    </section>
+
+    <!-- MODULE 2: Deploy Modes -->
+    <section class="card" aria-label="图 2：三种部署模式对比">
+      <div class="card-head">
+        <div class="card-title-wrap">
+          <span class="section-tag">图 2</span>
+          <h2>三大部署模式：Session vs Per-Job vs Application</h2>
+        </div>
+        <span class="card-meta">核心看 main() 在哪跑 + 集群隔离性</span>
+      </div>
+      <div class="tab-row">
+        <div class="tab-group">
+          <button data-m2="session" type="button" class="tab-btn m2-btn">1. Session 会话模式</button>
+          <button data-m2="perjob" type="button" class="tab-btn m2-btn">2. Per-Job 单作业（已废弃）</button>
+          <button data-m2="app" type="button" class="tab-btn m2-btn">3. Application 应用模式（生产推荐）</button>
+        </div>
+      </div>
+      <div id="m2-svg" class="svg-wrap"></div>
+      <div id="m2-note" class="callout"></div>
+    </section>
+
+    <!-- MODULE 3: Flink on K8s + SQL Submit Flow -->
+    <section class="card" aria-label="图 3：Flink on K8s 与提交 SQL 全链路">
+      <div class="card-head">
+        <div class="card-title-wrap">
+          <span class="section-tag">图 3</span>
+          <h2>Flink on Kubernetes 架构与“提交一条 SQL”全链路</h2>
+        </div>
+        <span class="card-meta">JM/TM 都在 K8s Pod · 单作业 JM 主备 HA</span>
+      </div>
+      <div class="tab-row">
+        <div class="tab-group">
+          <button data-m3="k8s" type="button" class="tab-btn m3-btn">1. Flink on K8s（Native + Operator）</button>
+          <button data-m3="sql" type="button" class="tab-btn m3-btn">2. 提交一条 SQL 到 K8s 怎么跑起来？</button>
+        </div>
+      </div>
+      <div id="m3-svg" class="svg-wrap"></div>
+      <div id="m3-note" class="callout"></div>
+    </section>
+
+    <!-- MODULE 4: Parallelism & Routing -->
+    <section class="card" aria-label="图 4：Flink 并行计算与数据分发策略">
+      <div class="card-head">
+        <div class="card-title-wrap">
+          <span class="section-tag">图 4</span>
+          <h2>Flink 并行计算：横向 SubTask × 纵向流水线 × 路由策略</h2>
+        </div>
+        <span class="card-meta">KeyBy / Forward / Rebalance</span>
+      </div>
+      <div class="tab-row">
+        <div class="tab-group">
+          <button data-m4="keyby" type="button" class="tab-btn m4-btn">1. KeyBy（按 Key 哈希路由）</button>
+          <button data-m4="forward" type="button" class="tab-btn m4-btn">2. Forward（1对1 算子链）</button>
+          <button data-m4="rebalance" type="button" class="tab-btn m4-btn">3. Rebalance（轮询打散倾斜）</button>
+        </div>
+      </div>
+      <div id="m4-svg" class="svg-wrap"></div>
+      <div id="m4-note" class="callout"></div>
+    </section>
+
+    <!-- MODULE 5: KeyGroup & Snapshot Storage -->
+    <section class="card" aria-label="图 5：KeyGroup 无损扩缩容与快照存储机制">
+      <div class="card-head">
+        <div class="card-title-wrap">
+          <span class="section-tag">图 5</span>
+          <h2>KeyGroup 无损扩缩容与快照存储（Offset 分段 vs RocksDB 前缀）</h2>
+        </div>
+        <span class="card-meta">固定 maxParallelism = 8 个 KeyGroup</span>
+      </div>
+      <div class="tab-row">
+        <div class="tab-group">
+          <button data-p="2" type="button" class="tab-btn m5-btn">扩容前：并行度 P = 2</button>
+          <button data-p="4" type="button" class="tab-btn m5-btn">扩容后：并行度 P = 4</button>
+        </div>
+        <span class="card-meta">点击切换观察 KG2~KG3 如何交接给新 SubTask 1</span>
+      </div>
+
+      <div style="display:flex;flex-direction:column;gap:10px;">
+        <div style="font-size:12.5px;color:var(--text-secondary);">① Key → KeyGroup（<strong>永久固定</strong>：<code>murmurHash(key) % maxParallelism</code>，扩缩容绝不重算 Hash）</div>
+        <div id="kg-row" class="kg-grid"></div>
+        <div style="font-size:12.5px;color:var(--text-secondary);">② KeyGroup → SubTask（按连续区间分配，扩容时通过共享存储快照按 KG 范围整块认领）</div>
+        <div id="st-row" class="st-grid"></div>
+      </div>
+
+      <div id="m5-note" class="callout"></div>
+
+      <div class="two-col">
+        <div class="info-box">
+          <strong>Savepoint / HashMap 全量快照：文件内按 KG 分段 + Offset</strong>
+          物理上写进同一个大文件，内部按 <code>[KG0 | KG1 | KG2 | KG3]</code> 严格分段排列，元数据记录每个 KG 的字节偏移量。新 SubTask 1 只需 <code>seek(offset2)</code> 精准读取 KG2~KG3。
+        </div>
+        <div class="info-box">
+          <strong>RocksDB 增量 Checkpoint：SST 内 Key 拼 2 字节 KG 前缀</strong>
+          增量上传 SST 文件（避免小文件风暴），每条 Key 开头拼 2 字节 <code>keyGroupId</code> 前缀并按字典序排列。新 SubTask 1 拉取 SST 后按前缀范围裁剪，只保留 KG2~KG3。
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <script>
+    // Theme toggle
+    const themeBtn = document.getElementById('btn-theme');
+    function applyTheme(dark) {
+      document.documentElement.setAttribute('data-theme', dark ? 'dark' : 'light');
+      themeBtn.textContent = dark ? '☀ 亮色' : '🌙 暗色';
+    }
+    let isDark = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches;
+    applyTheme(isDark);
+    themeBtn.addEventListener('click', () => { isDark = !isDark; applyTheme(isDark); });
+
+    // Module 1
+    const m1Data = {
+      arch: {
+        note: '<strong>类比 Spark：</strong>JobManager ≈ Spark Driver（管调度、Checkpoint 协调和资源申请），TaskManager ≈ Spark Executor（常驻 JVM，划分多个 Task Slot 并发跑 SubTask）。核心差异：Flink 所有算子常驻内存、事件逐条推送，没有 Spark 的批 Stage 同步屏障。',
+        svg: `
+          <svg viewBox="0 0 680 176" role="img" aria-label="Flink JobManager 与 TaskManager 架构图">
+            <rect x="8" y="48" width="96" height="80" rx="8" fill="var(--surface-subtle)" stroke="var(--border-strong)" stroke-width="1.5"/>
+            <text x="56" y="76" text-anchor="middle" font-size="12" font-weight="700" fill="var(--text)">Client</text>
+            <text x="56" y="98" text-anchor="middle" font-size="12" fill="var(--text-muted)">生成 JobGraph</text>
+            <text x="56" y="116" text-anchor="middle" font-size="12" fill="var(--text-muted)">提交作业</text>
+            <line x1="104" y1="88" x2="140" y2="88" stroke="var(--primary)" stroke-width="1.8"/>
+            <rect x="142" y="12" width="208" height="152" rx="9" fill="var(--surface-subtle)" stroke="var(--primary)" stroke-width="1.6"/>
+            <text x="246" y="34" text-anchor="middle" font-size="12.5" font-weight="700" fill="var(--primary)">JobManager（大脑）</text>
+            <rect x="156" y="46" width="180" height="30" rx="5" fill="var(--surface)" stroke="var(--border-strong)"/>
+            <text x="246" y="65" text-anchor="middle" font-size="12" font-family="ui-monospace, Menlo, monospace" fill="var(--text)">Dispatcher (REST/UI)</text>
+            <rect x="156" y="84" width="180" height="30" rx="5" fill="var(--surface)" stroke="var(--primary)"/>
+            <text x="246" y="103" text-anchor="middle" font-size="12" font-family="ui-monospace, Menlo, monospace" fill="var(--primary)">JobMaster (调度+CP)</text>
+            <rect x="156" y="122" width="180" height="30" rx="5" fill="var(--surface)" stroke="var(--warning)"/>
+            <text x="246" y="141" text-anchor="middle" font-size="12" font-family="ui-monospace, Menlo, monospace" fill="var(--warning)">ResourceManager (Slot)</text>
+            <line x1="350" y1="60" x2="404" y2="48" stroke="var(--primary)" stroke-width="1.6"/>
+            <line x1="350" y1="118" x2="404" y2="128" stroke="var(--primary)" stroke-width="1.6"/>
+            <text x="378" y="92" text-anchor="middle" font-size="12" fill="var(--text-muted)">派 Task</text>
+            <rect x="406" y="12" width="266" height="70" rx="9" fill="var(--surface-subtle)" stroke="var(--success)" stroke-width="1.5"/>
+            <text x="418" y="31" font-size="12" font-weight="700" fill="var(--success)">TaskManager 1 (JVM)</text>
+            <rect x="418" y="40" width="114" height="32" rx="5" fill="var(--surface)" stroke="var(--success)"/>
+            <text x="475" y="60" text-anchor="middle" font-size="12" font-family="ui-monospace, Menlo, monospace" fill="var(--text)">Task Slot 0</text>
+            <rect x="544" y="40" width="114" height="32" rx="5" fill="var(--surface)" stroke="var(--success)"/>
+            <text x="601" y="60" text-anchor="middle" font-size="12" font-family="ui-monospace, Menlo, monospace" fill="var(--text)">Task Slot 1</text>
+            <rect x="406" y="94" width="266" height="70" rx="9" fill="var(--surface-subtle)" stroke="var(--success)" stroke-width="1.5"/>
+            <text x="418" y="113" font-size="12" font-weight="700" fill="var(--success)">TaskManager 2 (JVM)</text>
+            <rect x="418" y="122" width="114" height="32" rx="5" fill="var(--surface)" stroke="var(--success)"/>
+            <text x="475" y="142" text-anchor="middle" font-size="12" font-family="ui-monospace, Menlo, monospace" fill="var(--text)">Task Slot 0</text>
+            <rect x="544" y="122" width="114" height="32" rx="5" fill="var(--surface)" stroke="var(--success)"/>
+            <text x="601" y="142" text-anchor="middle" font-size="12" font-family="ui-monospace, Menlo, monospace" fill="var(--text)">Task Slot 1</text>
+          </svg>
+        `
+      },
+      slot: {
+        note: '<strong>两个必考优化：</strong>① <b>Operator Chain（算子链）</b>：并行度相同、无 Shuffle 的相邻算子合并到同一线程，零序列化开销；② <b>Slot 共享</b>：同一作业不同算子的 SubTask 可共享同一个 Slot，所以作业所需最少 Slot 数 = <b>所有算子的最大并行度</b>！',
+        svg: `
+          <svg viewBox="0 0 680 176" role="img" aria-label="Operator Chain 与 Task Slot 共享">
+            <rect x="8" y="10" width="664" height="74" rx="9" fill="var(--surface-subtle)" stroke="var(--primary)" stroke-width="1.5"/>
+            <text x="20" y="29" font-size="12" font-weight="700" fill="var(--primary)">Task Slot 0（固定隔离托管内存 · 共享完整流水线）</text>
+            <rect x="20" y="39" width="256" height="34" rx="6" fill="var(--surface)" stroke="var(--success)" stroke-width="1.5"/>
+            <text x="148" y="60" text-anchor="middle" font-size="12" font-family="ui-monospace, Menlo, monospace" fill="var(--success)">Chain 1: Source[0]→Map[0]→Filter[0]</text>
+            <line x1="276" y1="56" x2="340" y2="56" stroke="var(--warning)" stroke-width="2" stroke-dasharray="4 3"/>
+            <text x="308" y="48" text-anchor="middle" font-size="12" font-weight="600" fill="var(--warning)">keyBy</text>
+            <rect x="342" y="39" width="150" height="34" rx="6" fill="var(--surface)" stroke="var(--primary)"/>
+            <text x="417" y="60" text-anchor="middle" font-size="12" font-family="ui-monospace, Menlo, monospace" fill="var(--text)">KeyedAgg[0]</text>
+            <line x1="492" y1="56" x2="532" y2="56" stroke="var(--primary)" stroke-width="1.8"/>
+            <rect x="534" y="39" width="124" height="34" rx="6" fill="var(--surface)" stroke="var(--border-strong)"/>
+            <text x="596" y="60" text-anchor="middle" font-size="12" font-family="ui-monospace, Menlo, monospace" fill="var(--text)">Sink[0]</text>
+
+            <rect x="8" y="94" width="664" height="74" rx="9" fill="var(--surface-subtle)" stroke="var(--border-strong)" stroke-width="1.5"/>
+            <text x="20" y="113" font-size="12" font-weight="700" fill="var(--text-muted)">Task Slot 1（并行度=2，仅需 2 个 Slot 跑完 5 个算子）</text>
+            <rect x="20" y="123" width="256" height="34" rx="6" fill="var(--surface)" stroke="var(--success)" stroke-width="1.5"/>
+            <text x="148" y="144" text-anchor="middle" font-size="12" font-family="ui-monospace, Menlo, monospace" fill="var(--success)">Chain 1: Source[1]→Map[1]→Filter[1]</text>
+            <line x1="276" y1="140" x2="340" y2="140" stroke="var(--warning)" stroke-width="2" stroke-dasharray="4 3"/>
+            <text x="308" y="132" text-anchor="middle" font-size="12" font-weight="600" fill="var(--warning)">keyBy</text>
+            <rect x="342" y="123" width="150" height="34" rx="6" fill="var(--surface)" stroke="var(--primary)"/>
+            <text x="417" y="144" text-anchor="middle" font-size="12" font-family="ui-monospace, Menlo, monospace" fill="var(--text)">KeyedAgg[1]</text>
+            <line x1="492" y1="140" x2="532" y2="140" stroke="var(--primary)" stroke-width="1.8"/>
+            <rect x="534" y="123" width="124" height="34" rx="6" fill="var(--surface)" stroke="var(--border-strong)"/>
+            <text x="596" y="144" text-anchor="middle" font-size="12" font-family="ui-monospace, Menlo, monospace" fill="var(--text)">Sink[1]</text>
+          </svg>
+        `
+      }
+    };
+    let m1 = 'arch';
+    function renderM1() {
+      document.querySelectorAll('.m1-btn').forEach(b => b.classList.toggle('active', b.dataset.m1 === m1));
+      document.getElementById('m1-svg').innerHTML = m1Data[m1].svg;
+      document.getElementById('m1-note').innerHTML = m1Data[m1].note;
+    }
+    document.querySelectorAll('.m1-btn').forEach(b => b.addEventListener('click', () => { m1 = b.dataset.m1; renderM1(); }));
+
+    // Module 2
+    const m2Data = {
+      session: {
+        note: '<strong>Session 模式：</strong>常驻共享集群，多作业挤在同一套 JM + TM。启动快但隔离极差，适合本地调试或短平快 OLAP 查询。',
+        svg: `
+          <svg viewBox="0 0 680 140" role="img" aria-label="Session 模式">
+            <rect x="8" y="16" width="152" height="108" rx="8" fill="var(--surface-subtle)" stroke="var(--warning)" stroke-width="1.5"/>
+            <text x="84" y="42" text-anchor="middle" font-size="12" font-weight="700" fill="var(--warning)">Client 提交机</text>
+            <text x="84" y="68" text-anchor="middle" font-size="12" fill="var(--text)">本地跑 main()</text>
+            <text x="84" y="92" text-anchor="middle" font-size="12" fill="var(--text-muted)">Job A / B / C 秒级提交</text>
+            <line x1="160" y1="70" x2="216" y2="70" stroke="var(--warning)" stroke-width="2"/>
+            <rect x="220" y="10" width="452" height="120" rx="9" fill="var(--surface-subtle)" stroke="var(--warning)" stroke-width="1.5"/>
+            <text x="234" y="32" font-size="12" font-weight="700" fill="var(--warning)">共享常驻 Flink 集群（一锅端）</text>
+            <rect x="234" y="46" width="146" height="68" rx="6" fill="var(--surface)" stroke="var(--border-strong)"/>
+            <text x="307" y="74" text-anchor="middle" font-size="12" font-weight="700" fill="var(--text)">共享 JobManager</text>
+            <text x="307" y="96" text-anchor="middle" font-size="12" fill="var(--warning)">JM 挂 → 全挂</text>
+            <rect x="396" y="46" width="262" height="68" rx="6" fill="var(--surface)" stroke="var(--border-strong)"/>
+            <text x="527" y="74" text-anchor="middle" font-size="12" font-weight="700" fill="var(--text)">共享 TaskManagers</text>
+            <text x="527" y="96" text-anchor="middle" font-size="12" fill="var(--warning)">1 个任务 OOM 拖垮其他任务</text>
+          </svg>
+        `
+      },
+      perjob: {
+        note: '<strong>Per-Job 模式（Flink 1.15 已废弃）：</strong>虽实现了集群隔离，但 <code>main()</code> 仍在提交机执行，高并发提交几百个实时作业会把平台提交机直接打爆。',
+        svg: `
+          <svg viewBox="0 0 680 140" role="img" aria-label="Per-Job 模式">
+            <rect x="8" y="16" width="166" height="108" rx="8" fill="var(--surface-subtle)" stroke="var(--warning)" stroke-width="1.5"/>
+            <text x="91" y="44" text-anchor="middle" font-size="12" font-weight="700" fill="var(--warning)">Client 提交机 (瓶颈)</text>
+            <text x="91" y="72" text-anchor="middle" font-size="12" fill="var(--text)">仍在本地跑 main()</text>
+            <text x="91" y="96" text-anchor="middle" font-size="12" fill="var(--warning)">高并发提交易 OOM</text>
+            <line x1="174" y1="48" x2="228" y2="42" stroke="var(--primary)" stroke-width="1.8"/>
+            <line x1="174" y1="92" x2="228" y2="98" stroke="var(--primary)" stroke-width="1.8"/>
+            <rect x="232" y="12" width="440" height="52" rx="8" fill="var(--surface-subtle)" stroke="var(--primary)" stroke-width="1.5"/>
+            <text x="452" y="42" text-anchor="middle" font-size="12" font-weight="700" fill="var(--primary)">集群 1（独占 JM + TM）← 仅跑 Job A</text>
+            <rect x="232" y="76" width="440" height="52" rx="8" fill="var(--surface-subtle)" stroke="var(--primary)" stroke-width="1.5"/>
+            <text x="452" y="106" text-anchor="middle" font-size="12" font-weight="700" fill="var(--primary)">集群 2（独占 JM + TM）← 仅跑 Job B</text>
+          </svg>
+        `
+      },
+      app: {
+        note: '<strong>Application 模式（生产唯一推荐）：</strong>把 <code>main()</code> 彻底下沉到集群内的 JobManager 容器执行！提交机发完轻指令即可退出，兼具强隔离与无提交瓶颈，完美契合 YARN / K8s。',
+        svg: `
+          <svg viewBox="0 0 680 140" role="img" aria-label="Application 模式">
+            <rect x="8" y="22" width="142" height="96" rx="8" fill="var(--surface-subtle)" stroke="var(--border-strong)" stroke-width="1.5"/>
+            <text x="79" y="52" text-anchor="middle" font-size="12" font-weight="700" fill="var(--text)">Client / 平台</text>
+            <text x="79" y="76" text-anchor="middle" font-size="12" fill="var(--text-muted)">仅发启动指令</text>
+            <text x="79" y="98" text-anchor="middle" font-size="12" fill="var(--success)">提交完即退出</text>
+            <line x1="150" y1="70" x2="206" y2="70" stroke="var(--success)" stroke-width="2" stroke-dasharray="5 3"/>
+            <rect x="210" y="10" width="462" height="120" rx="9" fill="var(--surface-subtle)" stroke="var(--success)" stroke-width="1.6"/>
+            <text x="224" y="32" font-size="12" font-weight="700" fill="var(--success)">独立应用集群（YARN / K8s 容器 · 生产标配）</text>
+            <rect x="224" y="46" width="212" height="68" rx="6" fill="var(--surface)" stroke="var(--success)"/>
+            <text x="330" y="72" text-anchor="middle" font-size="12" font-weight="700" fill="var(--success)">JobManager 容器</text>
+            <text x="330" y="96" text-anchor="middle" font-size="12" fill="var(--text)">✓ 在集群内跑 main()</text>
+            <rect x="450" y="46" width="208" height="68" rx="6" fill="var(--surface)" stroke="var(--primary)"/>
+            <text x="554" y="72" text-anchor="middle" font-size="12" font-weight="700" fill="var(--primary)">专属 TaskManagers</text>
+            <text x="554" y="96" text-anchor="middle" font-size="12" fill="var(--text-muted)">结束即销毁释放资源</text>
+          </svg>
+        `
+      }
+    };
+    let m2 = 'app';
+    function renderM2() {
+      document.querySelectorAll('.m2-btn').forEach(b => b.classList.toggle('active', b.dataset.m2 === m2));
+      document.getElementById('m2-svg').innerHTML = m2Data[m2].svg;
+      document.getElementById('m2-note').innerHTML = m2Data[m2].note;
+    }
+    document.querySelectorAll('.m2-btn').forEach(b => b.addEventListener('click', () => { m2 = b.dataset.m2; renderM2(); }));
+
+    // Module 3
+    const m3Data = {
+      k8s: {
+        note: '<strong>Flink on K8s 核心要点：</strong>JM 和 TM 都作为 Pod 跑在 K8s 里；单作业内 JM 是<b>主备 HA（ConfigMap 选主，免 ZooKeeper）</b>，而公司数百个作业的 JM 各自独立分散在全集群。因为 Flink 不依赖本地 Shuffle 盘，所以比 Spark 天然更丝滑地跑在 K8s 上！',
+        svg: `
+          <svg viewBox="0 0 680 176" role="img" aria-label="Flink on Kubernetes 架构图">
+            <rect x="8" y="14" width="144" height="62" rx="8" fill="var(--surface-subtle)" stroke="var(--border-strong)" stroke-width="1.5"/>
+            <text x="80" y="39" text-anchor="middle" font-size="12" font-weight="700" fill="var(--text)">实时平台 / 开发者</text>
+            <text x="80" y="59" text-anchor="middle" font-size="12" font-family="ui-monospace, Menlo, monospace" fill="var(--text-muted)">FlinkDeployment YAML</text>
+            <line x1="80" y1="76" x2="80" y2="100" stroke="var(--primary)" stroke-width="1.8"/>
+            <rect x="8" y="102" width="144" height="62" rx="8" fill="var(--surface-subtle)" stroke="var(--primary)" stroke-width="1.5"/>
+            <text x="80" y="126" text-anchor="middle" font-size="12" font-weight="700" fill="var(--primary)">Flink K8s Operator</text>
+            <text x="80" y="147" text-anchor="middle" font-size="12" fill="var(--text-muted)">自动升级 / 自动扩缩</text>
+            <line x1="152" y1="133" x2="196" y2="96" stroke="var(--primary)" stroke-width="1.8"/>
+            <rect x="198" y="10" width="318" height="156" rx="9" fill="var(--surface-subtle)" stroke="var(--success)" stroke-width="1.6"/>
+            <text x="212" y="31" font-size="12" font-weight="700" fill="var(--success)">Kubernetes 集群（JM + TM 均为 Pod）</text>
+            <rect x="212" y="42" width="138" height="52" rx="6" fill="var(--surface)" stroke="var(--primary)"/>
+            <text x="281" y="63" text-anchor="middle" font-size="12" font-weight="700" fill="var(--primary)">JobManager Pod</text>
+            <text x="281" y="82" text-anchor="middle" font-size="12" fill="var(--text-muted)">按需动态拉 TM Pod</text>
+            <rect x="364" y="42" width="138" height="52" rx="6" fill="var(--surface)" stroke="var(--border-strong)"/>
+            <text x="433" y="63" text-anchor="middle" font-size="12" font-weight="700" fill="var(--text)">K8s ConfigMap</text>
+            <text x="433" y="82" text-anchor="middle" font-size="12" fill="var(--success)">原生 HA (免 ZK)</text>
+            <line x1="281" y1="94" x2="281" y2="112" stroke="var(--success)" stroke-width="1.6"/>
+            <rect x="212" y="114" width="90" height="40" rx="6" fill="var(--surface)" stroke="var(--success)"/>
+            <text x="257" y="138" text-anchor="middle" font-size="12" font-family="ui-monospace, Menlo, monospace" fill="var(--success)">TM Pod 1</text>
+            <rect x="312" y="114" width="90" height="40" rx="6" fill="var(--surface)" stroke="var(--success)"/>
+            <text x="357" y="138" text-anchor="middle" font-size="12" font-family="ui-monospace, Menlo, monospace" fill="var(--success)">TM Pod 2</text>
+            <rect x="412" y="114" width="90" height="40" rx="6" fill="var(--surface)" stroke="var(--border-strong)" stroke-dasharray="4 3"/>
+            <text x="457" y="138" text-anchor="middle" font-size="12" fill="var(--text-muted)">+ 弹性Pod</text>
+            <line x1="516" y1="88" x2="546" y2="88" stroke="var(--warning)" stroke-width="1.8" stroke-dasharray="4 3"/>
+            <rect x="548" y="28" width="124" height="120" rx="8" fill="var(--surface-subtle)" stroke="var(--warning)" stroke-width="1.5"/>
+            <text x="610" y="58" text-anchor="middle" font-size="12" font-weight="700" fill="var(--warning)">外部持久化存储</text>
+            <text x="610" y="84" text-anchor="middle" font-size="12" font-family="ui-monospace, Menlo, monospace" fill="var(--text)">S3 / OSS / HDFS</text>
+            <text x="610" y="108" text-anchor="middle" font-size="12" fill="var(--text-muted)">存 Checkpoint</text>
+            <text x="610" y="128" text-anchor="middle" font-size="12" fill="var(--text-muted)">与 Savepoint</text>
+          </svg>
+        `
+      },
+      sql: {
+        note: '<strong>为什么用户感觉“只提交了一条 SQL”？</strong> 因为实时平台（如 StreamPark/Dinky/自研平台）在背后把 SQL + Connector 镜像 + 并行度/Checkpoint/State TTL 自动封装成 <code>FlinkDeployment</code> YAML 交给 Operator，由 JM 里的通用 SQL Runner 解析运行。',
+        svg: `
+          <svg viewBox="0 0 680 144" role="img" aria-label="Flink SQL 提交到 K8s 全链路">
+            <rect x="8" y="16" width="144" height="112" rx="8" fill="var(--surface-subtle)" stroke="var(--primary)" stroke-width="1.5"/>
+            <text x="80" y="38" text-anchor="middle" font-size="12" font-weight="700" fill="var(--primary)">① 数仓开发端</text>
+            <text x="80" y="62" text-anchor="middle" font-size="12" fill="var(--text)">Flink SQL (DDL+DML)</text>
+            <text x="80" y="84" text-anchor="middle" font-size="12" fill="var(--text-muted)">+ 并行度 / 内存</text>
+            <text x="80" y="106" text-anchor="middle" font-size="12" fill="var(--text-muted)">+ CP 路径 / TTL</text>
+            <line x1="152" y1="72" x2="176" y2="72" stroke="var(--primary)" stroke-width="1.8"/>
+            <rect x="178" y="16" width="144" height="112" rx="8" fill="var(--surface-subtle)" stroke="var(--primary)" stroke-width="1.5"/>
+            <text x="250" y="38" text-anchor="middle" font-size="12" font-weight="700" fill="var(--primary)">② 实时数据平台</text>
+            <text x="250" y="62" text-anchor="middle" font-size="12" fill="var(--text)">SQL 语法/血缘校验</text>
+            <text x="250" y="84" text-anchor="middle" font-size="12" fill="var(--text-muted)">选带 Connector 镜像</text>
+            <text x="250" y="106" text-anchor="middle" font-size="12" fill="var(--warning)">生成 YAML 提交 K8s</text>
+            <line x1="322" y1="72" x2="346" y2="72" stroke="var(--primary)" stroke-width="1.8"/>
+            <rect x="348" y="16" width="144" height="112" rx="8" fill="var(--surface-subtle)" stroke="var(--warning)" stroke-width="1.5"/>
+            <text x="420" y="38" text-anchor="middle" font-size="12" font-weight="700" fill="var(--warning)">③ K8s Operator</text>
+            <text x="420" y="62" text-anchor="middle" font-size="12" fill="var(--text)">监听 FlinkDeployment</text>
+            <text x="420" y="84" text-anchor="middle" font-size="12" fill="var(--text-muted)">拉起 JM + TM Pods</text>
+            <text x="420" y="106" text-anchor="middle" font-size="12" fill="var(--text-muted)">管 Savepoint 升级</text>
+            <line x1="492" y1="72" x2="516" y2="72" stroke="var(--success)" stroke-width="1.8"/>
+            <rect x="518" y="16" width="154" height="112" rx="8" fill="var(--surface-subtle)" stroke="var(--success)" stroke-width="1.5"/>
+            <text x="595" y="38" text-anchor="middle" font-size="12" font-weight="700" fill="var(--success)">④ K8s 运行态</text>
+            <text x="595" y="62" text-anchor="middle" font-size="12" fill="var(--text)">SQL Runner 跑在 JM</text>
+            <text x="595" y="84" text-anchor="middle" font-size="12" fill="var(--success)">TM 7×24 实时算流</text>
+            <text x="595" y="106" text-anchor="middle" font-size="12" fill="var(--text-muted)">挂了自动拉起续跑</text>
+          </svg>
+        `
+      }
+    };
+    let m3 = 'k8s';
+    function renderM3() {
+      document.querySelectorAll('.m3-btn').forEach(b => b.classList.toggle('active', b.dataset.m3 === m3));
+      document.getElementById('m3-svg').innerHTML = m3Data[m3].svg;
+      document.getElementById('m3-note').innerHTML = m3Data[m3].note;
+    }
+    document.querySelectorAll('.m3-btn').forEach(b => b.addEventListener('click', () => { m3 = b.dataset.m3; renderM3(); }));
+
+    // Module 4
+    const m4Data = {
+      keyby: {
+        note: '<strong>KeyBy 哈希路由：</strong>按 KeyGroup 映射路由，保证相同 Key 永远进同一个下游 SubTask，每个 SubTask 只管自己那批 Key 的本地 State，无锁且可水平扩展。',
+        svg: `
+          <svg viewBox="0 0 680 170" role="img" aria-label="Flink KeyBy 并行计算图">
+            <text x="93" y="18" text-anchor="middle" font-size="12" font-weight="700" fill="var(--text-muted)">Source + Map (并行度=3)</text>
+            <text x="340" y="18" text-anchor="middle" font-size="12" font-weight="700" fill="var(--warning)">KeyBy (hash路由)</text>
+            <text x="578" y="18" text-anchor="middle" font-size="12" font-weight="700" fill="var(--primary)">Agg + State (并行度=3)</text>
+            <line x1="176" y1="48" x2="482" y2="48" stroke="var(--primary)" stroke-width="1.6"/>
+            <line x1="176" y1="48" x2="482" y2="96" stroke="var(--warning)" stroke-width="1.5" stroke-dasharray="4 3"/>
+            <line x1="176" y1="96" x2="482" y2="48" stroke="var(--primary)" stroke-width="1.6"/>
+            <line x1="176" y1="96" x2="482" y2="144" stroke="var(--success)" stroke-width="1.5" stroke-dasharray="4 3"/>
+            <line x1="176" y1="144" x2="482" y2="96" stroke="var(--warning)" stroke-width="1.5" stroke-dasharray="4 3"/>
+            <line x1="176" y1="144" x2="482" y2="144" stroke="var(--success)" stroke-width="1.6"/>
+            <rect x="272" y="82" width="136" height="24" rx="12" fill="var(--surface)" stroke="var(--warning)" stroke-width="1.3"/>
+            <text x="340" y="98" text-anchor="middle" font-size="12" font-weight="700" fill="var(--warning)">同 Key 必进同 Task</text>
+            <rect x="10" y="32" width="166" height="32" rx="6" fill="var(--surface-subtle)" stroke="var(--border-strong)"/>
+            <text x="93" y="52" text-anchor="middle" font-size="12" font-family="ui-monospace, Menlo, monospace" fill="var(--text)">SubTask 0 (u1, u2)</text>
+            <rect x="10" y="80" width="166" height="32" rx="6" fill="var(--surface-subtle)" stroke="var(--border-strong)"/>
+            <text x="93" y="100" text-anchor="middle" font-size="12" font-family="ui-monospace, Menlo, monospace" fill="var(--text)">SubTask 1 (u1, u3)</text>
+            <rect x="10" y="128" width="166" height="32" rx="6" fill="var(--surface-subtle)" stroke="var(--border-strong)"/>
+            <text x="93" y="148" text-anchor="middle" font-size="12" font-family="ui-monospace, Menlo, monospace" fill="var(--text)">SubTask 2 (u2, u3)</text>
+            <rect x="486" y="32" width="184" height="32" rx="6" fill="var(--surface-subtle)" stroke="var(--primary)"/>
+            <text x="578" y="52" text-anchor="middle" font-size="12" font-family="ui-monospace, Menlo, monospace" fill="var(--primary)">Agg[0] ← 全量 u1 + State</text>
+            <rect x="486" y="80" width="184" height="32" rx="6" fill="var(--surface-subtle)" stroke="var(--warning)"/>
+            <text x="578" y="100" text-anchor="middle" font-size="12" font-family="ui-monospace, Menlo, monospace" fill="var(--warning)">Agg[1] ← 全量 u2 + State</text>
+            <rect x="486" y="128" width="184" height="32" rx="6" fill="var(--surface-subtle)" stroke="var(--success)"/>
+            <text x="578" y="148" text-anchor="middle" font-size="12" font-family="ui-monospace, Menlo, monospace" fill="var(--success)">Agg[2] ← 全量 u3 + State</text>
+          </svg>
+        `
+      },
+      forward: {
+        note: '<strong>Forward 1对1 直传：</strong>上下游并行度相同且无 keyBy 时，合并进同一个 Operator Chain 线程，数据直接在内存方法调用传递，零网络拷贝。',
+        svg: `
+          <svg viewBox="0 0 680 170" role="img" aria-label="Forward 算子链并行图">
+            <text x="340" y="18" text-anchor="middle" font-size="12" font-weight="700" fill="var(--success)">3 条完全独立的并行流水线（每个 Slot 跑 1 条，零跨机网络）</text>
+            ${[0, 1, 2].map(i => {
+              const y = 34 + i * 44;
+              return `
+                <rect x="10" y="${y}" width="660" height="34" rx="7" fill="var(--surface-subtle)" stroke="var(--success)" stroke-dasharray="4 3"/>
+                <rect x="20" y="${y + 5}" width="160" height="24" rx="5" fill="var(--surface)" stroke="var(--border-strong)"/>
+                <text x="100" y="${y + 21}" text-anchor="middle" font-size="12" font-family="ui-monospace, Menlo, monospace" fill="var(--text)">Kafka Source[${i}]</text>
+                <line x1="180" y1="${y + 17}" x2="246" y2="${y + 17}" stroke="var(--success)" stroke-width="2"/>
+                <rect x="248" y="${y + 5}" width="176" height="24" rx="5" fill="var(--surface)" stroke="var(--border-strong)"/>
+                <text x="336" y="${y + 21}" text-anchor="middle" font-size="12" font-family="ui-monospace, Menlo, monospace" fill="var(--text)">Filter + Map[${i}]</text>
+                <line x1="424" y1="${y + 17}" x2="490" y2="${y + 17}" stroke="var(--success)" stroke-width="2"/>
+                <rect x="492" y="${y + 5}" width="166" height="24" rx="5" fill="var(--surface)" stroke="var(--success)"/>
+                <text x="575" y="${y + 21}" text-anchor="middle" font-size="12" font-family="ui-monospace, Menlo, monospace" fill="var(--success)">Sink[${i}] (同线程直通)</text>
+              `;
+            }).join('')}
+          </svg>
+        `
+      },
+      rebalance: {
+        note: '<strong>Rebalance 轮询打散：</strong>当上游 Kafka 某个分区流量暴增时，用 <code>rebalance()</code> 以 Round-Robin 均匀轮询发给下游全部 SubTask，迅速消除上游数据倾斜。',
+        svg: `
+          <svg viewBox="0 0 680 170" role="img" aria-label="Rebalance 轮询打散图">
+            <text x="98" y="18" text-anchor="middle" font-size="12" font-weight="700" fill="var(--warning)">上游倾斜 (Source[0] 过载)</text>
+            <text x="340" y="18" text-anchor="middle" font-size="12" font-weight="700" fill="var(--primary)">Rebalance 轮询</text>
+            <text x="578" y="18" text-anchor="middle" font-size="12" font-weight="700" fill="var(--success)">下游负载均衡 (并行度=3)</text>
+            <line x1="186" y1="54" x2="482" y2="48" stroke="var(--primary)" stroke-width="2"/>
+            <line x1="186" y1="54" x2="482" y2="96" stroke="var(--primary)" stroke-width="2"/>
+            <line x1="186" y1="54" x2="482" y2="144" stroke="var(--primary)" stroke-width="2"/>
+            <line x1="186" y1="126" x2="482" y2="96" stroke="var(--text-muted)" stroke-width="1.3" stroke-dasharray="4 3"/>
+            <rect x="278" y="82" width="124" height="24" rx="12" fill="var(--surface)" stroke="var(--primary)"/>
+            <text x="340" y="98" text-anchor="middle" font-size="12" font-weight="700" fill="var(--primary)">Round-Robin 均摊</text>
+            <rect x="10" y="34" width="176" height="40" rx="6" fill="var(--surface-subtle)" stroke="var(--warning)" stroke-width="1.8"/>
+            <text x="98" y="58" text-anchor="middle" font-size="12" font-weight="700" fill="var(--warning)">Source[0] (90% 流量)</text>
+            <rect x="10" y="106" width="176" height="40" rx="6" fill="var(--surface-subtle)" stroke="var(--border-strong)"/>
+            <text x="98" y="130" text-anchor="middle" font-size="12" fill="var(--text-muted)">Source[1] (10% 流量)</text>
+            <rect x="486" y="32" width="184" height="32" rx="6" fill="var(--surface-subtle)" stroke="var(--success)"/>
+            <text x="578" y="52" text-anchor="middle" font-size="12" font-family="ui-monospace, Menlo, monospace" fill="var(--success)">Map[0] (≈33% 流量)</text>
+            <rect x="486" y="80" width="184" height="32" rx="6" fill="var(--surface-subtle)" stroke="var(--success)"/>
+            <text x="578" y="100" text-anchor="middle" font-size="12" font-family="ui-monospace, Menlo, monospace" fill="var(--success)">Map[1] (≈33% 流量)</text>
+            <rect x="486" y="128" width="184" height="32" rx="6" fill="var(--surface-subtle)" stroke="var(--success)"/>
+            <text x="578" y="148" text-anchor="middle" font-size="12" font-family="ui-monospace, Menlo, monospace" fill="var(--success)">Map[2] (≈33% 流量)</text>
+          </svg>
+        `
+      }
+    };
+    let m4 = 'keyby';
+    function renderM4() {
+      document.querySelectorAll('.m4-btn').forEach(b => b.classList.toggle('active', b.dataset.m4 === m4));
+      document.getElementById('m4-svg').innerHTML = m4Data[m4].svg;
+      document.getElementById('m4-note').innerHTML = m4Data[m4].note;
+    }
+    document.querySelectorAll('.m4-btn').forEach(b => b.addEventListener('click', () => { m4 = b.dataset.m4; renderM4(); }));
+
+    // Module 5: KeyGroup
+    let p = 2;
+    function renderM5() {
+      document.querySelectorAll('.m5-btn').forEach(b => b.classList.toggle('active', Number(b.dataset.p) === p));
+      const per = 8 / p;
+      document.getElementById('kg-row').innerHTML = Array.from({ length: 8 }, (_, kg) => {
+        const stIdx = Math.floor(kg / per);
+        return `<div class="kg-cell c-${stIdx}">KG${kg}</div>`;
+      }).join('');
+      const stRow = document.getElementById('st-row');
+      stRow.style.gridTemplateColumns = `repeat(${p}, minmax(0, 1fr))`;
+      stRow.innerHTML = Array.from({ length: p }, (_, i) => {
+        const start = i * per, end = start + per - 1;
+        return `<div class="st-box c-${i}"><strong>SubTask ${i}</strong><div style="color:var(--text-muted);margin-top:2px;">负责 KG${start} ~ KG${end}</div></div>`;
+      }).join('');
+      document.getElementById('m5-note').innerHTML = p === 2
+        ? '<strong>扩容前 (P=2)：</strong>旧 SubTask 0 管 KG0~KG3，旧 SubTask 1 管 KG4~KG7。点击「扩容后 P=4」观察旧 SubTask 0 里的 KG2~KG3 如何通过共享存储快照无缝交接给新 SubTask 1！'
+        : '<strong>扩容后 (P=4)：</strong>旧 SubTask 0 先把 KG0~KG3 写入 S3/HDFS 快照；重启后新 SubTask 0 只认领 KG0~KG1，新 SubTask 1 从同一份快照里只认领 KG2~KG3，后续 KG2~KG3 新流量全部路由给新 SubTask 1，零丢数零重算 Hash！';
+    }
+    document.querySelectorAll('.m5-btn').forEach(b => b.addEventListener('click', () => { p = Number(b.dataset.p); renderM5(); }));
+
+    renderM1();
+    renderM2();
+    renderM3();
+    renderM4();
+    renderM5();
+  </script>
+</body>
+</html>
