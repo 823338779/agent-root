@@ -1,0 +1,455 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Spark 分布式全栈架构图（集群 × Stage × RDD × Shuffle）</title>
+  <script src="https://www.gstatic.com/antigravity/web/dev/tailwindcss.min.js"></script>
+  <style>
+    .panel-active {
+      border-color: var(--primary) !important;
+      box-shadow: 0 0 0 1px color-mix(in srgb, var(--primary) 35%, transparent);
+    }
+    .mod-active {
+      border-color: var(--primary) !important;
+      background-color: color-mix(in srgb, var(--primary) 16%, var(--content)) !important;
+      color: var(--primary) !important;
+      font-weight: 600;
+    }
+    .shuf-active {
+      border-color: var(--warning) !important;
+      background-color: color-mix(in srgb, var(--warning) 16%, var(--content)) !important;
+      color: var(--warning) !important;
+    }
+    .bc-active {
+      border-color: var(--success) !important;
+      background-color: color-mix(in srgb, var(--success) 14%, var(--content)) !important;
+      color: var(--success) !important;
+    }
+    .dimmed { opacity: 0.45; transition: opacity 0.2s ease; }
+    .lit { opacity: 1; transition: opacity 0.2s ease; }
+    .pill-primary {
+      background-color: color-mix(in srgb, var(--primary) 14%, transparent);
+      color: var(--primary);
+      border: 1px solid color-mix(in srgb, var(--primary) 36%, transparent);
+    }
+    .pill-warn {
+      background-color: color-mix(in srgb, var(--warning) 16%, transparent);
+      color: var(--warning);
+      border: 1px solid color-mix(in srgb, var(--warning) 40%, transparent);
+    }
+    .pill-ok {
+      background-color: color-mix(in srgb, var(--success) 16%, transparent);
+      color: var(--success);
+      border: 1px solid color-mix(in srgb, var(--success) 40%, transparent);
+    }
+  </style>
+</head>
+<body class="bg-[var(--background)] text-[var(--foreground)] antialiased m-0 p-0">
+  <div class="max-w-6xl mx-auto p-4 sm:p-5 space-y-4">
+    <!-- Header -->
+    <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-[var(--border)]">
+      <div>
+        <h1 class="text-base sm:text-lg font-bold text-[var(--foreground)]">Spark 全栈架构图：分布式集群 × Stage × RDD × Shuffle</h1>
+        <p class="text-xs text-[var(--muted-foreground)] mt-0.5 font-mono">
+          示例 SQL：orders(大表) JOIN users(大表) JOIN shops(小维表) → GROUP BY city, vip_level → LIMIT 20
+        </p>
+      </div>
+      <div class="flex items-center gap-1.5 shrink-0">
+        <button id="btn-prev" type="button" class="px-2.5 py-1.5 rounded-md border border-[var(--border)] bg-[var(--card)] text-xs font-medium hover:border-[var(--primary)] disabled:opacity-40 cursor-pointer disabled:cursor-not-allowed">← 上一步</button>
+        <button id="btn-next" type="button" class="px-2.5 py-1.5 rounded-md bg-[var(--primary)] text-[var(--primary-foreground)] text-xs font-medium cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed">下一步 →</button>
+      </div>
+    </div>
+
+    <!-- Step Selector Pills -->
+    <div id="step-bar" class="flex items-center gap-1.5 overflow-x-auto whitespace-nowrap pb-1 text-xs"></div>
+
+    <!-- Live Explanation Banner -->
+    <div class="rounded-xl border border-[var(--border)] bg-[var(--card)] p-3.5 space-y-1.5">
+      <div class="flex flex-wrap items-center justify-between gap-2">
+        <div class="flex items-center gap-2 flex-wrap">
+          <span id="ex-badge" class="text-xs px-2 py-0.5 rounded font-medium"></span>
+          <span id="ex-title" class="text-sm font-bold text-[var(--foreground)]"></span>
+        </div>
+        <span id="ex-map" class="text-xs font-mono text-[var(--muted-foreground)]"></span>
+      </div>
+      <p id="ex-desc" class="text-xs text-[var(--muted-foreground)] leading-relaxed"></p>
+    </div>
+
+    <!-- TIER 1: CONTROL PLANE (Client / Cluster Manager / Driver / Metastore) -->
+    <div class="space-y-2">
+      <div class="flex items-center justify-between text-xs">
+        <span class="font-semibold text-[var(--foreground)]">第一层：接入与控制平面（规划、元数据与调度大脑）</span>
+        <span class="text-[var(--muted-foreground)]">不处理海量明细数据</span>
+      </div>
+      <div class="grid grid-cols-1 md:grid-cols-12 gap-3 text-xs">
+        <!-- Client & CM -->
+        <div class="md:col-span-3 grid grid-cols-2 md:grid-cols-1 gap-2.5">
+          <div id="c-client" class="rounded-xl border border-[var(--border)] bg-[var(--card)] p-3 transition-all">
+            <div class="font-semibold text-[var(--foreground)]">Client / Kyuubi 网关</div>
+            <div class="text-[var(--muted-foreground)] mt-0.5">JDBC / BI 提交 SQL，流式接结果</div>
+          </div>
+          <div id="c-cm" class="rounded-xl border border-[var(--border)] bg-[var(--card)] p-3 transition-all">
+            <div class="font-semibold text-[var(--foreground)]">Cluster Manager</div>
+            <div class="text-[var(--muted-foreground)] mt-0.5">YARN / K8s 分配容器拉起节点</div>
+          </div>
+        </div>
+
+        <!-- Driver -->
+        <div id="c-driver" class="md:col-span-6 rounded-xl border border-[var(--border)] bg-[var(--card)] p-3 space-y-2 transition-all">
+          <div class="flex items-center justify-between">
+            <span class="font-semibold text-[var(--foreground)]">Driver 节点（SparkSession 大脑）</span>
+            <span class="font-mono text-[var(--muted-foreground)]">规划 · 切Stage · 派Task</span>
+          </div>
+          <div class="grid grid-cols-1 sm:grid-cols-3 gap-2 font-mono">
+            <div id="d-cat" class="rounded-lg border border-[var(--border)] bg-[var(--content)] p-2 transition-all">
+              <div class="font-semibold text-[var(--foreground)]">1. Catalyst</div>
+              <div class="text-[var(--muted-foreground)] mt-0.5">逻辑优化→物理计划</div>
+            </div>
+            <div id="d-dag" class="rounded-lg border border-[var(--border)] bg-[var(--content)] p-2 transition-all">
+              <div class="font-semibold text-[var(--foreground)]">2. DAGScheduler</div>
+              <div class="text-[var(--muted-foreground)] mt-0.5">RDD按Shuffle切Stage</div>
+            </div>
+            <div id="d-tsk" class="rounded-lg border border-[var(--border)] bg-[var(--content)] p-2 transition-all">
+              <div class="font-semibold text-[var(--foreground)]">3. TaskScheduler</div>
+              <div class="text-[var(--muted-foreground)] mt-0.5">分发Task + AQE调优</div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Metastore -->
+        <div id="c-meta" class="md:col-span-3 rounded-xl border border-[var(--border)] bg-[var(--card)] p-3 flex flex-col justify-between transition-all">
+          <div>
+            <div class="font-semibold text-[var(--foreground)]">Catalog / Hive Metastore</div>
+            <div class="text-[var(--muted-foreground)] mt-1 leading-relaxed">提供表结构、分区目录、文件大小统计信息（CBO 选广播小表的依据）。</div>
+          </div>
+          <div class="font-mono text-[var(--muted-foreground)] mt-2 pt-1.5 border-t border-[var(--card-border)]">orders / users / shops</div>
+        </div>
+      </div>
+    </div>
+
+    <!-- TIER 2: LOGICAL DAG (Stages -> RDDs -> Shuffle / Broadcast) -->
+    <div class="space-y-2">
+      <div class="flex flex-wrap items-center justify-between gap-2 text-xs">
+        <span class="font-semibold text-[var(--foreground)]">第二层：逻辑执行蓝图（DAG：Stage × RDD × Shuffle × Broadcast）</span>
+        <span class="text-[var(--muted-foreground)]">由 Driver 规划生成，映射到下方物理集群并行执行</span>
+      </div>
+      <div class="rounded-xl border border-[var(--border)] bg-[var(--card)] p-3 overflow-x-auto">
+        <svg viewBox="0 0 820 198" class="w-full min-w-[680px] h-auto block" aria-label="Spark 逻辑执行 DAG 图">
+          <!-- Connections -->
+          <path id="e-s0-s3" d="M 218 38 C 258 38, 258 76, 294 76" fill="none" stroke="var(--warning)" stroke-width="2"/>
+          <path id="e-s1-s3" d="M 218 99 C 254 99, 258 96, 294 96" fill="none" stroke="var(--warning)" stroke-width="2"/>
+          <path id="e-s2-s3" d="M 218 160 C 260 160, 260 132, 294 132" fill="none" stroke="var(--success)" stroke-width="2" stroke-dasharray="5 3"/>
+          <line id="e-s3-s4" x1="538" y1="99" x2="606" y2="99" stroke="var(--warning)" stroke-width="2"/>
+
+          <!-- Labels on edges -->
+          <rect x="226" y="54" width="58" height="19" rx="4" fill="var(--card)" stroke="var(--warning)"/>
+          <text x="255" y="67" text-anchor="middle" font-size="12" font-weight="600" fill="var(--warning)">Shuffle</text>
+          <rect x="224" y="148" width="62" height="19" rx="4" fill="var(--card)" stroke="var(--success)"/>
+          <text x="255" y="161" text-anchor="middle" font-size="12" font-weight="600" fill="var(--success)">广播小表</text>
+          <rect x="544" y="75" width="56" height="19" rx="4" fill="var(--card)" stroke="var(--warning)"/>
+          <text x="572" y="88" text-anchor="middle" font-size="12" font-weight="600" fill="var(--warning)">Shuffle</text>
+
+          <!-- Stage 0 -->
+          <g id="dag-s0">
+            <rect x="10" y="10" width="208" height="54" rx="6" fill="var(--content)" stroke="var(--border)" stroke-width="1.5"/>
+            <text x="20" y="28" font-size="12" font-weight="700" fill="var(--primary)">Stage 0 · orders 大表</text>
+            <text x="20" y="47" font-size="12" font-family="monospace" fill="var(--foreground)">RDD: Scan→Filter→写桶(uid)</text>
+          </g>
+          <!-- Stage 1 -->
+          <g id="dag-s1">
+            <rect x="10" y="72" width="208" height="54" rx="6" fill="var(--content)" stroke="var(--border)" stroke-width="1.5"/>
+            <text x="20" y="90" font-size="12" font-weight="700" fill="var(--primary)">Stage 1 · users 大表</text>
+            <text x="20" y="109" font-size="12" font-family="monospace" fill="var(--foreground)">RDD: Scan→Filter→写桶(uid)</text>
+          </g>
+          <!-- Stage 2 -->
+          <g id="dag-s2">
+            <rect x="10" y="134" width="208" height="54" rx="6" fill="var(--content)" stroke="var(--border)" stroke-width="1.5"/>
+            <text x="20" y="152" font-size="12" font-weight="700" fill="var(--success)">Stage 2 · shops 小表</text>
+            <text x="20" y="171" font-size="12" font-family="monospace" fill="var(--foreground)">RDD: Scan→Filter→Broadcast</text>
+          </g>
+          <!-- Stage 3 -->
+          <g id="dag-s3">
+            <rect x="294" y="24" width="244" height="150" rx="7" fill="var(--content)" stroke="var(--border)" stroke-width="1.5"/>
+            <text x="306" y="44" font-size="12" font-weight="700" fill="var(--primary)">Stage 3 · 双 JOIN + 局部聚合</text>
+            <text x="306" y="68" font-size="12" font-family="monospace" fill="var(--foreground)">RDD1: ShuffleRead (o &amp; u)</text>
+            <text x="306" y="92" font-size="12" font-family="monospace" fill="var(--foreground)">RDD2: SortMergeJoin (o ⋈ u)</text>
+            <text x="306" y="116" font-size="12" font-family="monospace" fill="var(--success)">RDD3: BroadcastJoin (⋈ s)</text>
+            <text x="306" y="140" font-size="12" font-family="monospace" fill="var(--foreground)">RDD4: 局部聚 → 写桶(city,vip)</text>
+            <text x="306" y="162" font-size="12" fill="var(--muted-foreground)">（同 Stage 内 4 个 RDD 内存流水线）</text>
+          </g>
+          <!-- Stage 4 -->
+          <g id="dag-s4">
+            <rect x="606" y="24" width="204" height="150" rx="7" fill="var(--content)" stroke="var(--border)" stroke-width="1.5"/>
+            <text x="618" y="44" font-size="12" font-weight="700" fill="var(--success)">Stage 4 · 汇总 + Top 20</text>
+            <text x="618" y="72" font-size="12" font-family="monospace" fill="var(--foreground)">RDD5: ShuffleRead</text>
+            <text x="618" y="98" font-size="12" font-family="monospace" fill="var(--foreground)">RDD6: 全局聚合 + HAVING</text>
+            <text x="618" y="124" font-size="12" font-family="monospace" fill="var(--foreground)">RDD7: Top-20 堆排序</text>
+            <text x="618" y="156" font-size="12" fill="var(--muted-foreground)">→ 返回 Driver → Client</text>
+          </g>
+        </svg>
+      </div>
+    </div>
+
+    <!-- TIER 3: PHYSICAL DISTRIBUTED CLUSTER (Worker Nodes + Shuffle Network + HDFS/S3) -->
+    <div class="space-y-2">
+      <div class="flex flex-wrap items-center justify-between gap-2 text-xs">
+        <span class="font-semibold text-[var(--foreground)]">第三层：物理分布式集群（多台 Worker 节点并发执行 + 本地 Shuffle 盘 + 底层存储）</span>
+        <span id="cluster-status" class="font-mono text-[var(--muted-foreground)]"></span>
+      </div>
+
+      <!-- 3 Worker Nodes -->
+      <div id="workers-grid" class="grid grid-cols-1 md:grid-cols-3 gap-3 text-xs"></div>
+
+      <!-- Cross-Node Shuffle Network Bus -->
+      <div id="shuf-bus" class="rounded-lg border border-dashed border-[var(--border)] bg-[var(--card)] px-3 py-2 text-xs font-mono flex flex-wrap items-center justify-between gap-2 transition-all">
+        <span id="shuf-bus-title" class="font-semibold text-[var(--muted-foreground)]">⇄ 集群内部高速网络（Shuffle Fetch &amp; Broadcast 通道）</span>
+        <span id="shuf-bus-detail" class="text-[var(--muted-foreground)]"></span>
+      </div>
+
+      <!-- Shared Distributed Storage -->
+      <div id="c-storage" class="rounded-xl border border-[var(--border)] bg-[var(--card)] p-3 flex flex-wrap items-center justify-between gap-2 text-xs transition-all">
+        <div>
+          <span class="font-semibold text-[var(--foreground)]">分布式底层存储（HDFS / S3 / OSS）</span>
+          <span class="text-[var(--muted-foreground)] ml-2">存算分离：所有 Executor 并行直读 Parquet/ORC 分片文件</span>
+        </div>
+        <div class="flex items-center gap-1.5 font-mono flex-wrap">
+          <span class="px-2 py-0.5 rounded border border-[var(--border)] bg-[var(--content)]">orders/*.parquet</span>
+          <span class="px-2 py-0.5 rounded border border-[var(--border)] bg-[var(--content)]">users/*.parquet</span>
+          <span class="px-2 py-0.5 rounded border border-[var(--border)] bg-[var(--content)]">shops/*.parquet</span>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    const steps = [
+      {
+        tab: '0. 全景总览',
+        badge: '全栈视角',
+        badgeCls: 'pill-primary',
+        title: '控制平面（Driver）+ 逻辑蓝图（DAG）+ 物理集群（Executors）三层协同',
+        map: 'Driver 负责规划与调度 · 多台 Executor 负责分布式计算',
+        desc: '点击上方步骤 1 → 6，可以逐帧观察一条 3 表 JOIN 复杂 SQL 如何从客户端提交、在 Driver 里规划切 Stage，再映射到 3 台物理机器上并发执行、落盘 Shuffle、跨节点拉取并汇总返回。',
+        ctrl: ['c-client', 'c-cm', 'c-driver', 'c-meta'],
+        dMods: ['d-cat', 'd-dag', 'd-tsk'],
+        dags: ['dag-s0', 'dag-s1', 'dag-s2', 'dag-s3', 'dag-s4'],
+        storage: true,
+        busActive: false,
+        busText: '待命：用于 Shuffle 跨节点拉桶与 Broadcast 广播',
+        clusterStatus: '3 台 Worker 节点（每台运行 Executor，多核并发）',
+        workers: [
+          { name: 'Worker 1 · Executor 1', tasks: ['Task 槽位空闲', 'Task 槽位空闲'], mem: 'Execution 内存 / 广播缓存', disk: '本地盘：存放 Shuffle 临时桶' },
+          { name: 'Worker 2 · Executor 2', tasks: ['Task 槽位空闲', 'Task 槽位空闲'], mem: 'Execution 内存 / 广播缓存', disk: '本地盘：存放 Shuffle 临时桶' },
+          { name: 'Worker 3 · Executor 3', tasks: ['Task 槽位空闲', 'Task 槽位空闲'], mem: 'Execution 内存 / 广播缓存', disk: '本地盘：存放 Shuffle 临时桶' }
+        ]
+      },
+      {
+        tab: '1. 提交与规划',
+        badge: '控制平面',
+        badgeCls: 'pill-primary',
+        title: '步骤 1：Client/Kyuubi 提交 SQL → Catalyst 查元数据做查询规划',
+        map: 'Client → Driver (Catalyst) ⇄ Metastore',
+        desc: 'SQL 进入 Driver。Catalyst 查 Metastore 拿到表结构和大小后：把 WHERE 过滤条件分别下推到 3 张表，识别出 shops 很小决定走 BroadcastHashJoin，orders 与 users 走 SortMergeJoin。',
+        ctrl: ['c-client', 'c-driver', 'c-meta'],
+        dMods: ['d-cat'],
+        dags: [],
+        storage: false,
+        busActive: false,
+        busText: '尚未开始数据传输',
+        clusterStatus: 'Executor 尚未收到 Task（Driver 正在规划）',
+        workers: [
+          { name: 'Worker 1 · Executor 1', tasks: ['等待 Driver 派发'], mem: '空闲', disk: '空闲' },
+          { name: 'Worker 2 · Executor 2', tasks: ['等待 Driver 派发'], mem: '空闲', disk: '空闲' },
+          { name: 'Worker 3 · Executor 3', tasks: ['等待 Driver 派发'], mem: '空闲', disk: '空闲' }
+        ]
+      },
+      {
+        tab: '2. 切 Stage 派发',
+        badge: '调度切分',
+        badgeCls: 'pill-primary',
+        title: '步骤 2：DAGScheduler 按 Shuffle 切出 5 个 Stage，TaskScheduler 派发首批 Task',
+        map: 'Driver (DAGScheduler → TaskScheduler) → 3 台 Executor',
+        desc: '物理计划转为 RDD DAG，遇到 2 处 Shuffle 切分出 Stage 0~4。由于 Stage 0、1、2 互不依赖，TaskScheduler 立即把这 3 个 Stage 的 Task 同时分发给 3 台 Worker 节点并发启动！',
+        ctrl: ['c-driver', 'c-cm'],
+        dMods: ['d-dag', 'd-tsk'],
+        dags: ['dag-s0', 'dag-s1', 'dag-s2'],
+        storage: false,
+        busActive: false,
+        busText: 'Driver 下发序列化后的 Task 代码到各 Executor',
+        clusterStatus: '3 台 Worker 收到 Stage 0 / 1 / 2 的并发 Task',
+        workers: [
+          { name: 'Worker 1 · Executor 1', tasks: ['准备: S0-Task0', '准备: S1-Task0'], mem: '分配 Task 执行内存', disk: '准备 Shuffle 写目录' },
+          { name: 'Worker 2 · Executor 2', tasks: ['准备: S0-Task1', '准备: S1-Task1'], mem: '分配 Task 执行内存', disk: '准备 Shuffle 写目录' },
+          { name: 'Worker 3 · Executor 3', tasks: ['准备: S0-Task2', '准备: S2-Task0'], mem: '分配 Task 执行内存', disk: '准备 Shuffle 写目录' }
+        ]
+      },
+      {
+        tab: '3. 并行读 & 写桶',
+        badge: 'Stage 0/1/2 并行',
+        badgeCls: 'pill-ok',
+        title: '步骤 3：3 台节点直读 HDFS/S3，过滤后按 hash(user_id) 写入本地 Shuffle 桶',
+        map: 'HDFS/S3 → Executors → 本地磁盘 (Shuffle Write) + 广播小表',
+        desc: '3 台机器并发读取 orders、users、shops 的 Parquet 分片，在内存流水线里做完过滤：orders 和 users 按 hash(user_id)%3 各自写成 3 个本地桶文件；shops 小表收齐后由 Driver 广播到所有节点内存。',
+        ctrl: ['c-driver'],
+        dMods: [],
+        dags: ['dag-s0', 'dag-s1', 'dag-s2'],
+        storage: true,
+        busActive: 'bc',
+        busText: '📡 Driver 将过滤后的 shops 小表（完整副本）广播进 3 台节点内存！',
+        clusterStatus: 'Stage 0/1/2 并发执行中（每台机器本地都产出 桶0/桶1/桶2）',
+        workers: [
+          { name: 'Worker 1 · Executor 1', tasks: ['▶ S0-T0 (orders P0)', '▶ S1-T0 (users P0)'], mem: '✓ 已缓存广播表 shops', disk: '写入: o桶[0,1,2] + u桶[0,1,2]' },
+          { name: 'Worker 2 · Executor 2', tasks: ['▶ S0-T1 (orders P1)', '▶ S1-T1 (users P1)'], mem: '✓ 已缓存广播表 shops', disk: '写入: o桶[0,1,2] + u桶[0,1,2]' },
+          { name: 'Worker 3 · Executor 3', tasks: ['▶ S0-T2 (orders P2)', '▶ S2-T0 (shops 读完)'], mem: '✓ 已缓存广播表 shops', disk: '写入: o桶[0,1,2]' }
+        ]
+      },
+      {
+        tab: '4. Shuffle 跨节点拉取',
+        badge: 'Shuffle 边界',
+        badgeCls: 'pill-warn',
+        title: '步骤 4：Stage 3 启动！每台机器跨网络拉取「同一编号的桶」',
+        map: 'Worker 1/2/3 本地盘 ══ Shuffle Fetch ══▶ Stage 3 各 Task',
+        desc: 'Stage 0/1/2 全部完成后，Stage 3 拆成 3 个并行 Task 分到 3 台机器：Worker 1 专门拉所有节点的「0 号桶」，Worker 2 拉所有「1 号桶」，Worker 3 拉所有「2 号桶」——相同 user_id 的订单和用户精准凑齐！',
+        ctrl: ['c-driver'],
+        dMods: ['d-tsk'],
+        dags: ['dag-s3'],
+        storage: false,
+        busActive: 'shuf',
+        busText: '⇄ 跨节点 Shuffle Fetch：所有节点 0号桶→W1 ｜ 1号桶→W2 ｜ 2号桶→W3',
+        clusterStatus: 'Shuffle 正在跨节点传输相同 user_id 的订单与用户数据',
+        workers: [
+          { name: 'Worker 1 · Executor 1', tasks: ['▶ S3-T0 拉取所有 0号桶'], mem: '✓ shops 广播表常驻', disk: '供出 1/2号桶 · 拉齐 o0+u0' },
+          { name: 'Worker 2 · Executor 2', tasks: ['▶ S3-T1 拉取所有 1号桶'], mem: '✓ shops 广播表常驻', disk: '供出 0/2号桶 · 拉齐 o1+u1' },
+          { name: 'Worker 3 · Executor 3', tasks: ['▶ S3-T2 拉取所有 2号桶'], mem: '✓ shops 广播表常驻', disk: '供出 0/1号桶 · 拉齐 o2+u2' }
+        ]
+      },
+      {
+        tab: '5. 双 JOIN + 局部聚',
+        badge: 'Stage 3 流水线',
+        badgeCls: 'pill-primary',
+        title: '步骤 5：3 台机器并行跑 Stage 3（4 个 RDD 内存流水线，最后写第 2 次 Shuffle）',
+        map: 'o⋈u (SortMerge) → ⋈s (内存查广播表) → 局部聚合 → 写桶(city,vip)',
+        desc: '拉齐桶后，3 台机器各自在本地独立完成 o⋈u，紧接着直接查内存里的 shops 广播表（零网络！），再做 GROUP BY 局部预聚合大幅压缩行数，最后按 hash(city, vip_level) 写第 2 次 Shuffle 桶。',
+        ctrl: [],
+        dMods: [],
+        dags: ['dag-s3'],
+        storage: false,
+        busActive: false,
+        busText: 'Stage 3 内部 4 个 RDD 纯内存流水线直通，无跨节点通信',
+        clusterStatus: '3 台 Worker 满速并行完成双 JOIN 与局部预聚合',
+        workers: [
+          { name: 'Worker 1 · Executor 1', tasks: ['▶ S3-T0: o0⋈u0⋈s → 局部聚'], mem: 'SortMerge + 查 shops 内存表', disk: '写新桶: (city,vip) [0,1,2]' },
+          { name: 'Worker 2 · Executor 2', tasks: ['▶ S3-T1: o1⋈u1⋈s → 局部聚'], mem: 'SortMerge + 查 shops 内存表', disk: '写新桶: (city,vip) [0,1,2]' },
+          { name: 'Worker 3 · Executor 3', tasks: ['▶ S3-T2: o2⋈u2⋈s → 局部聚'], mem: 'SortMerge + 查 shops 内存表', disk: '写新桶: (city,vip) [0,1,2]' }
+        ]
+      },
+      {
+        tab: '6. 全局汇总 & 返回',
+        badge: 'Stage 4 完成',
+        badgeCls: 'pill-ok',
+        title: '步骤 6：Stage 4 拉桶做全局聚合 + HAVING + Top-20 堆排序，汇总返回客户端',
+        map: 'Executors (Stage 4) → Driver → Kyuubi/Client',
+        desc: 'Stage 4 按 (city, vip_level) 拉取第 2 次 Shuffle 桶，完成最终 SUM/COUNT 与 HAVING 过滤；每个分区用大小 20 的堆选出本地 Top-20 发给 Driver 归并出最终 20 行，经 Kyuubi 返回给用户！',
+        ctrl: ['c-client', 'c-driver'],
+        dMods: [],
+        dags: ['dag-s4'],
+        storage: false,
+        busActive: 'shuf',
+        busText: '⇄ 拉取 (city,vip) 桶完成最终汇总 → 仅回传每分区 Top-20 给 Driver',
+        clusterStatus: 'Stage 4 完成，最终 20 行结果返回 Driver → Client',
+        workers: [
+          { name: 'Worker 1 · Executor 1', tasks: ['✓ S4-T0: 全局聚→Top20'], mem: '小顶堆(size=20) → 发 Driver', disk: '清理临时 Shuffle 文件' },
+          { name: 'Worker 2 · Executor 2', tasks: ['✓ S4-T1: 全局聚→Top20'], mem: '小顶堆(size=20) → 发 Driver', disk: '清理临时 Shuffle 文件' },
+          { name: 'Worker 3 · Executor 3', tasks: ['✓ S4-T2: 全局聚→Top20'], mem: '小顶堆(size=20) → 发 Driver', disk: '清理临时 Shuffle 文件' }
+        ]
+      }
+    ];
+
+    let cur = 0;
+
+    function render() {
+      const s = steps[cur];
+
+      // Step pills
+      const bar = document.getElementById('step-bar');
+      bar.innerHTML = steps.map((st, i) => `
+        <button data-i="${i}" type="button" class="px-2.5 py-1.5 rounded-md border font-medium cursor-pointer transition-colors ${
+          i === cur
+            ? 'bg-[var(--primary)] text-[var(--primary-foreground)] border-[var(--primary)]'
+            : 'bg-[var(--card)] text-[var(--muted-foreground)] border-[var(--border)] hover:text-[var(--foreground)]'
+        }">${st.tab}</button>
+      `).join('');
+      bar.querySelectorAll('button').forEach(b => b.addEventListener('click', () => { cur = Number(b.dataset.i); render(); }));
+
+      document.getElementById('btn-prev').disabled = cur === 0;
+      document.getElementById('btn-next').disabled = cur === steps.length - 1;
+
+      // Explanation
+      const badge = document.getElementById('ex-badge');
+      badge.textContent = s.badge;
+      badge.className = `text-xs px-2 py-0.5 rounded font-medium ${s.badgeCls}`;
+      document.getElementById('ex-title').textContent = s.title;
+      document.getElementById('ex-map').textContent = s.map;
+      document.getElementById('ex-desc').textContent = s.desc;
+
+      // Control plane highlights
+      ['c-client', 'c-cm', 'c-driver', 'c-meta'].forEach(id => {
+        const el = document.getElementById(id);
+        const on = s.ctrl.includes(id);
+        el.classList.toggle('panel-active', on && cur !== 0);
+        el.classList.toggle('dimmed', !on && cur !== 0);
+      });
+      ['d-cat', 'd-dag', 'd-tsk'].forEach(id => {
+        const el = document.getElementById(id);
+        el.classList.toggle('mod-active', s.dMods.includes(id) && cur !== 0);
+      });
+
+      // DAG highlights
+      ['dag-s0', 'dag-s1', 'dag-s2', 'dag-s3', 'dag-s4'].forEach(id => {
+        const el = document.getElementById(id);
+        const on = s.dags.includes(id);
+        el.style.opacity = (cur === 0 || on) ? '1' : '0.32';
+        const rect = el.querySelector('rect');
+        rect.setAttribute('stroke', (cur !== 0 && on) ? 'var(--primary)' : 'var(--border)');
+        rect.setAttribute('stroke-width', (cur !== 0 && on) ? '2.2' : '1.4');
+      });
+
+      // Storage highlight
+      const stEl = document.getElementById('c-storage');
+      stEl.classList.toggle('panel-active', s.storage && cur !== 0);
+      stEl.classList.toggle('dimmed', !s.storage && cur !== 0);
+
+      // Shuffle bus
+      const bus = document.getElementById('shuf-bus');
+      bus.classList.remove('shuf-active', 'bc-active');
+      if (s.busActive === 'shuf') bus.classList.add('shuf-active');
+      if (s.busActive === 'bc') bus.classList.add('bc-active');
+      document.getElementById('shuf-bus-detail').textContent = s.busText;
+      document.getElementById('cluster-status').textContent = s.clusterStatus;
+
+      // Workers
+      document.getElementById('workers-grid').innerHTML = s.workers.map(w => `
+        <div class="rounded-xl border ${cur >= 2 ? 'border-[var(--primary)]' : 'border-[var(--border)]'} bg-[var(--card)] p-3 space-y-2">
+          <div class="flex items-center justify-between">
+            <span class="font-semibold text-[var(--foreground)]">${w.name}</span>
+            <span class="font-mono text-[var(--muted-foreground)]">JVM</span>
+          </div>
+          <div class="space-y-1 font-mono">
+            ${w.tasks.map(t => `<div class="rounded border border-[var(--border)] bg-[var(--content)] px-2 py-1 text-[var(--foreground)] truncate">${t}</div>`).join('')}
+          </div>
+          <div class="grid grid-cols-1 gap-1 pt-1 border-t border-[var(--card-border)] text-xs">
+            <div class="text-[var(--muted-foreground)]"><span class="text-[var(--foreground)] font-medium">内存：</span>${w.mem}</div>
+            <div class="text-[var(--muted-foreground)]"><span class="text-[var(--foreground)] font-medium">本地盘：</span>${w.disk}</div>
+          </div>
+        </div>
+      `).join('');
+    }
+
+    document.getElementById('btn-prev').addEventListener('click', () => { if (cur > 0) { cur--; render(); } });
+    document.getElementById('btn-next').addEventListener('click', () => { if (cur < steps.length - 1) { cur++; render(); } });
+
+    render();
+  </script>
+</body>
+</html>
