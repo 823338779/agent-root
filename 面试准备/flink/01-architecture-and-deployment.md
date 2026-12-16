@@ -98,7 +98,52 @@ StreamGraph（客户端根据代码/SQL 生成的逻辑流图）
 
 ---
 
-## 六、高频面试题与标准答题思路
+## 六、深入对比：Spark Stage vs Flink 算子链、SQL 跨机判断与跨 TM 流式 Shuffle
+
+### 1. Flink 有类似 Spark RDD 和 Stage 的划分吗？
+- **对应 RDD → `DataStream`（SQL 层为 `Dynamic Table`）**：Spark RDD 是有界批数据集合，Flink DataStream 是无界事件流。
+- **对应 Stage → 流模式下没有“批屏障式的 Stage”，最接近的是 `Operator Chain（算子链 / JobVertex）`**：
+  - **空间上**都按 Shuffle 切成了前后多段；
+  - **时间上**本质不同：Spark 是**接力赛**（Stage 0 必须全量落盘结束，Stage 1 才启动）；Flink 是**工厂流水线**（前后算子链从第 1 秒起同时开机常驻，逐条实时推送）。
+  - *注：仅当 Flink 切到 `BATCH` 批模式跑有界表时，才会按 Blocking Shuffle 切分成类似 Stage 的 Pipelined Region。*
+
+### 2. 算子链（Operator Chain）深度解析
+- **本质**：将满足条件的相邻算子（如 `Source → Filter → Map`）合并进**同一个 Task（同一个线程）**，数据通过普通 Java 方法直调（`collect()`）传递，**零序列化、零线程切换、零网络缓冲拷贝**。
+- **合并的 4 个硬性条件**（缺一即断链）：
+  1. 上下游**并行度相同**；
+  2. 上下游是 **One-to-One（Forward）** 传输（无 `keyBy` / `rebalance` / `broadcast`）；
+  3. 属于同一个 **`SlotSharingGroup`**；
+  4. 链接策略允许（未手动调 `disableChaining()` / `startNewChain()`）。
+- **何时手动断链？** 排查 Web UI 单算子反压/耗时瓶颈，或隔离高 CPU 消耗的重算子（大 JSON 解析、复杂正则、模型推理 UDF）。
+
+### 3. 实战 SQL 一眼判断：同机直通 vs 跨机转发
+
+```sql
+-- 【情况 1：全程同机同线程 · 无 Shuffle（1 条算子链）】
+-- WHERE / CAST / CASE WHEN / 维表 Lookup Join 均为单行处理，不跨机
+INSERT INTO dwd_order_detail
+SELECT order_id, user_id, city, CAST(amt AS DECIMAL(18, 2)) AS order_amt,
+       CASE WHEN pay_type = 1 THEN '微信' ELSE '其他' END AS pay_channel
+FROM ods_order_kafka
+WHERE order_status = 'PAID' AND amt > 0;
+
+-- 【情况 2：触发 keyBy 跨机转发 · 断开算子链】
+-- GROUP BY / COUNT(DISTINCT) / 双流 JOIN 需把相同 Key 汇聚到同一 SubTask
+INSERT INTO ads_city_gmv_rt
+SELECT city, COUNT(DISTINCT order_id) AS order_cnt, SUM(order_amt) AS total_gmv
+FROM dwd_order_detail
+GROUP BY city;   -- 按 city 哈希路由，跨 TaskManager 推送给对应 Agg SubTask
+```
+
+### 4. 算子链间的「流式 Shuffle」与跨 TaskManager 转发
+- **算子链之间确实靠 Shuffle 转发数据**，但 Flink 流式 Shuffle（**Pipelined / Push**）与 Spark 批 Shuffle（**Blocking / Pull**）有本质差异：
+  - **不落本地磁盘**：全程走 Netty 堆外内存缓冲区，攒满极小一块（或达 `buffer-timeout` 默认 100ms）立刻 TCP 推送给下游；
+  - **自带反压流控**：下游缓冲一满，通过 Credit-based 机制逐级通知上游降速；
+  - **跨 TM 点对点直连**：多个 TaskManager 之间通过 Netty TCP 长连接（多路复用）直接互传数据，**绝不经过 JobManager**；目标 SubTask 碰巧在本机 TM 时走 `LocalInputChannel`（纯本机内存，不走网卡）。
+
+---
+
+## 七、高频面试题与标准答题思路
 
 ### Q1：Flink 的 Task Slot 和 Spark 的 Executor Core 有什么区别？
 > **答题要点**：
@@ -116,9 +161,10 @@ StreamGraph（客户端根据代码/SQL 生成的逻辑流图）
 
 ---
 
-## 七、本讲自测清单
+## 八、本讲自测清单
 - [ ] 能讲清 JobManager 三大组件（Dispatcher / JobMaster / ResourceManager）的分工
-- [ ] 能讲清 Operator Chain 的触发条件与作用，以及 Slot 共享的计算规则
+- [ ] 能讲清 Operator Chain 的 4 个合并条件、手动断链场景，以及 Slot 共享的计算规则
 - [ ] 能用 30 秒对比 Session / Per-Job / Application 模式（核心看 `main()` 在哪跑 + 隔离性）
 - [ ] 能讲清 Flink on K8s（JM/TM Pod、主备 HA、Operator 编排 SQL 链路）相比 YARN 的优势
 - [ ] 能讲清 KeyGroup 扩容交接流程，以及 Savepoint 分段 Offset vs RocksDB SST 2 字节前缀存储机制
+- [ ] 能讲清 Spark 落盘 Stage Shuffle vs Flink 内存流式 Shuffle（及跨 TM 点对点转发机制）
