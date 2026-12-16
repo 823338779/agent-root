@@ -1,0 +1,877 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="description" content="Flink 生产级全栈交互架构图：控制平面（JM Active/Standby + K8s Operator + S3 Checkpoint）、逻辑算子链、物理集群（2 TM × 2 Slot × 14 Thread + 本机/跨机流式 Shuffle + RocksDB）。" />
+  <title>Flink 生产级全栈架构图 · JM × TM × Slot × Thread × 算子链 × Shuffle</title>
+  <style>
+    :root {
+      --bg: #f6f8fb;
+      --surface: #ffffff;
+      --surface-subtle: #f1f5f9;
+      --surface-hover: #e9eef5;
+      --border: #dfe5ef;
+      --border-strong: #cbd5e1;
+      --text: #0f172a;
+      --text-secondary: #475569;
+      --text-muted: #64748b;
+
+      --primary: #2563eb;
+      --primary-soft: rgba(37, 99, 235, 0.08);
+      --primary-border: rgba(37, 99, 235, 0.38);
+      --primary-fg: #ffffff;
+
+      --warning: #c26d0a;
+      --warning-soft: rgba(217, 119, 6, 0.1);
+      --warning-border: rgba(217, 119, 6, 0.42);
+
+      --success: #047857;
+      --success-soft: rgba(5, 150, 105, 0.1);
+      --success-border: rgba(5, 150, 105, 0.42);
+
+      --shadow-sm: 0 1px 2px rgba(15, 23, 42, 0.04);
+      --shadow-md: 0 4px 14px rgba(15, 23, 42, 0.05), 0 1px 3px rgba(15, 23, 42, 0.04);
+      --radius-lg: 14px;
+      --radius-md: 10px;
+      --radius-sm: 6px;
+
+      --font-sans: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+      --font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace;
+    }
+
+    [data-theme="dark"] {
+      --bg: #0d1117;
+      --surface: #151b23;
+      --surface-subtle: #1c2430;
+      --surface-hover: #222c3a;
+      --border: #283344;
+      --border-strong: #37465c;
+      --text: #eef2f6;
+      --text-secondary: #a7b4c6;
+      --text-muted: #7f8ea3;
+
+      --primary: #3b82f6;
+      --primary-soft: rgba(59, 130, 246, 0.14);
+      --primary-border: rgba(59, 130, 246, 0.48);
+      --primary-fg: #ffffff;
+
+      --warning: #f59e0b;
+      --warning-soft: rgba(245, 158, 11, 0.13);
+      --warning-border: rgba(245, 158, 11, 0.45);
+
+      --success: #10b981;
+      --success-soft: rgba(16, 185, 129, 0.13);
+      --success-border: rgba(16, 185, 129, 0.45);
+
+      --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.25);
+      --shadow-md: 0 6px 18px rgba(0, 0, 0, 0.32);
+    }
+
+    *, *::before, *::after { box-sizing: border-box; }
+
+    html, body {
+      margin: 0;
+      padding: 0;
+      background: var(--bg);
+      color: var(--text);
+      font-family: var(--font-sans);
+      font-size: 14px;
+      line-height: 1.55;
+      -webkit-font-smoothing: antialiased;
+      transition: background-color 0.2s ease, color 0.2s ease;
+    }
+
+    .page {
+      max-width: 1180px;
+      margin: 0 auto;
+      padding: 20px 20px 36px;
+      display: flex;
+      flex-direction: column;
+      gap: 18px;
+    }
+
+    /* Header */
+    .header {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: flex-start;
+      justify-content: space-between;
+      gap: 14px;
+      padding-bottom: 16px;
+      border-bottom: 1px solid var(--border);
+    }
+
+    .header h1 {
+      margin: 0;
+      font-size: 19px;
+      font-weight: 700;
+      letter-spacing: -0.02em;
+    }
+
+    .sql-strip {
+      margin-top: 8px;
+      display: inline-flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 5px;
+      padding: 6px 10px;
+      border-radius: var(--radius-sm);
+      background: var(--surface);
+      border: 1px solid var(--border);
+      font-family: var(--font-mono);
+      font-size: 12px;
+      color: var(--text-secondary);
+      box-shadow: var(--shadow-sm);
+    }
+
+    .toolbar {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+
+    .btn {
+      appearance: none;
+      border: 1px solid var(--border);
+      background: var(--surface);
+      color: var(--text);
+      font-family: var(--font-sans);
+      font-size: 13px;
+      font-weight: 500;
+      padding: 7px 13px;
+      border-radius: 8px;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      box-shadow: var(--shadow-sm);
+      transition: all 0.15s ease;
+    }
+
+    .btn:hover:not(:disabled) { background: var(--surface-hover); border-color: var(--border-strong); }
+    .btn:disabled { opacity: 0.42; cursor: not-allowed; }
+    .btn-primary { background: var(--primary); border-color: var(--primary); color: var(--primary-fg); }
+    .btn-primary:hover:not(:disabled) { filter: brightness(1.06); background: var(--primary); border-color: var(--primary); }
+    .btn-playing { background: var(--warning-soft); border-color: var(--warning-border); color: var(--warning); }
+
+    /* Stepper */
+    .step-bar {
+      display: grid;
+      grid-template-columns: repeat(7, minmax(122px, 1fr));
+      gap: 8px;
+      overflow-x: auto;
+      padding-bottom: 2px;
+    }
+
+    .step-btn {
+      appearance: none;
+      border: 1px solid var(--border);
+      background: var(--surface);
+      color: var(--text-secondary);
+      border-radius: var(--radius-md);
+      padding: 8px 10px;
+      text-align: left;
+      cursor: pointer;
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+      box-shadow: var(--shadow-sm);
+      transition: all 0.15s ease;
+      font-family: var(--font-sans);
+    }
+
+    .step-btn:hover { background: var(--surface-hover); color: var(--text); }
+    .step-btn.active { background: var(--primary); border-color: var(--primary); color: var(--primary-fg); }
+    .step-btn.passed { border-color: var(--primary-border); background: var(--primary-soft); color: var(--text); }
+    .step-num { font-family: var(--font-mono); font-size: 11px; opacity: 0.78; }
+    .step-label { font-size: 12.5px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+    /* Banner */
+    .explain-card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-left: 4px solid var(--primary);
+      border-radius: var(--radius-lg);
+      padding: 14px 18px;
+      box-shadow: var(--shadow-md);
+      display: flex;
+      flex-direction: column;
+      gap: 7px;
+      transition: border-left-color 0.2s ease;
+    }
+
+    .explain-card.tone-warn { border-left-color: var(--warning); }
+    .explain-card.tone-ok { border-left-color: var(--success); }
+
+    .explain-top {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+
+    .explain-title-row { display: flex; align-items: center; gap: 9px; flex-wrap: wrap; }
+    .explain-title { font-size: 15px; font-weight: 700; }
+    .explain-map {
+      font-family: var(--font-mono);
+      font-size: 12px;
+      color: var(--text-muted);
+      background: var(--surface-subtle);
+      padding: 3px 9px;
+      border-radius: var(--radius-sm);
+      border: 1px solid var(--border);
+    }
+    .explain-desc { margin: 0; font-size: 13px; color: var(--text-secondary); line-height: 1.65; }
+
+    .badge {
+      display: inline-flex;
+      align-items: center;
+      padding: 2px 9px;
+      border-radius: 999px;
+      font-size: 11.5px;
+      font-weight: 600;
+    }
+    .badge-primary { background: var(--primary-soft); color: var(--primary); border: 1px solid var(--primary-border); }
+    .badge-warn { background: var(--warning-soft); color: var(--warning); border: 1px solid var(--warning-border); }
+    .badge-ok { background: var(--success-soft); color: var(--success); border: 1px solid var(--success-border); }
+
+    /* Tiers */
+    .tier { display: flex; flex-direction: column; gap: 10px; }
+    .tier-head { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 8px; }
+    .tier-title { display: inline-flex; align-items: center; gap: 8px; font-size: 13.5px; font-weight: 700; }
+    .tier-tag {
+      font-family: var(--font-mono);
+      font-size: 11px;
+      font-weight: 700;
+      padding: 2px 7px;
+      border-radius: 5px;
+      background: var(--surface-subtle);
+      color: var(--text-secondary);
+      border: 1px solid var(--border);
+    }
+    .tier-sub { font-size: 12px; color: var(--text-muted); font-family: var(--font-mono); }
+
+    /* Control Plane Grid */
+    .ctrl-grid { display: grid; grid-template-columns: 3fr 6fr 3fr; gap: 12px; }
+    .panel {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-lg);
+      padding: 13px 15px;
+      box-shadow: var(--shadow-sm);
+      transition: all 0.2s ease;
+    }
+    .panel.is-active { border-color: var(--primary); box-shadow: 0 0 0 2px var(--primary-soft), var(--shadow-md); }
+    .panel.is-warn { border-color: var(--warning); background: var(--warning-soft); }
+    .panel.is-ok { border-color: var(--success); background: var(--success-soft); }
+    .panel.is-dimmed { opacity: 0.38; }
+
+    .panel-title { font-size: 13.5px; font-weight: 700; }
+    .panel-desc { font-size: 12.5px; color: var(--text-secondary); margin: 5px 0 0; line-height: 1.55; }
+    .jm-mods { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-top: 10px; font-family: var(--font-mono); }
+    .mod-box {
+      background: var(--surface-subtle);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 8px 10px;
+      font-size: 12px;
+      transition: all 0.2s ease;
+    }
+    .mod-box.is-hi { background: var(--primary-soft); border-color: var(--primary); color: var(--primary); font-weight: 600; }
+
+    /* SVG wrapper */
+    .svg-card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-lg);
+      padding: 13px 15px;
+      box-shadow: var(--shadow-sm);
+      overflow-x: auto;
+      transition: all 0.2s ease;
+    }
+    .svg-card.is-warn { border-color: var(--warning); background: var(--warning-soft); }
+    .svg-card.is-ok { border-color: var(--success); background: var(--success-soft); }
+    .svg-card svg { width: 100%; min-width: 700px; height: auto; display: block; }
+
+    @keyframes flowDash {
+      from { stroke-dashoffset: 24; }
+      to { stroke-dashoffset: 0; }
+    }
+    .edge-flowing { stroke-dasharray: 7 5 !important; stroke-width: 2.8 !important; animation: flowDash 0.8s linear infinite; }
+
+    /* TaskManagers Grid */
+    .tm-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 12px; }
+    .tm-card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-lg);
+      padding: 13px 14px;
+      box-shadow: var(--shadow-sm);
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      transition: opacity 0.2s ease;
+    }
+    .tm-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding-bottom: 8px;
+      border-bottom: 1px solid var(--border);
+    }
+    .tm-name { font-size: 13.5px; font-weight: 700; color: var(--success); }
+    .slot-box {
+      border: 1.5px dashed var(--primary-border);
+      background: var(--surface-subtle);
+      border-radius: var(--radius-md);
+      padding: 10px 11px;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+    .slot-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px; font-size: 12px; }
+    .slot-title { font-weight: 700; color: var(--primary); }
+    .kg-pill {
+      font-family: var(--font-mono);
+      font-size: 11px;
+      padding: 1px 7px;
+      border-radius: 4px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      color: var(--text-muted);
+    }
+    .thread-item {
+      font-family: var(--font-mono);
+      font-size: 11.5px;
+      padding: 5px 8px;
+      border-radius: 5px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      color: var(--text);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      transition: all 0.2s ease;
+    }
+    .thread-item.th-hi { border-color: var(--primary); background: var(--primary-soft); font-weight: 600; }
+    .thread-item.th-warn { border-color: var(--warning); background: var(--warning-soft); font-weight: 600; }
+    .thread-item.th-ok { border-color: var(--success); background: var(--success-soft); font-weight: 600; }
+    .thread-item.is-dimmed { opacity: 0.36; }
+
+    .local-shuf {
+      border: 1px dashed var(--border-strong);
+      background: var(--surface-subtle);
+      border-radius: 6px;
+      padding: 5px 8px;
+      text-align: center;
+      font-family: var(--font-mono);
+      font-size: 11.5px;
+      color: var(--text-muted);
+      transition: all 0.2s ease;
+    }
+    .local-shuf.is-warn { border-color: var(--warning); background: var(--warning-soft); color: var(--warning); font-weight: 700; }
+
+    /* External row */
+    .ext-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 12px; }
+    .ext-card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-lg);
+      padding: 12px 14px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      transition: all 0.2s ease;
+    }
+    .ext-card.is-active { border-color: var(--primary); box-shadow: 0 0 0 2px var(--primary-soft); }
+    .ext-card.is-dimmed { opacity: 0.38; }
+
+    .kbd-hint { text-align: right; font-size: 11.5px; color: var(--text-muted); }
+    kbd {
+      font-family: var(--font-mono);
+      font-size: 11px;
+      padding: 1px 5px;
+      border-radius: 4px;
+      background: var(--surface);
+      border: 1px solid var(--border-strong);
+      color: var(--text-secondary);
+    }
+
+    @media (max-width: 960px) {
+      .ctrl-grid, .tm-grid, .ext-grid, .jm-mods { grid-template-columns: 1fr; }
+      .step-bar { grid-template-columns: repeat(7, 136px); }
+    }
+  </style>
+</head>
+<body>
+  <main class="page">
+    <!-- Header -->
+    <header class="header">
+      <div>
+        <h1>Flink 生产级全栈架构图：JM × TM × Slot × Thread × 算子链 × 流式 Shuffle × Checkpoint</h1>
+        <div class="sql-strip">
+          Kafka(4分区) → Chain1(清洗 P=4) → keyBy(oid) Chain2(双流Join P=4) → keyBy(city) Chain3(窗口聚合 P=4) → Chain4(Doris Sink P=2)
+        </div>
+      </div>
+      <div class="toolbar">
+        <button id="btn-theme" type="button" class="btn">🌙 暗色</button>
+        <button id="btn-play" type="button" class="btn">▶ 自动演示</button>
+        <button id="btn-prev" type="button" class="btn">← 上一步</button>
+        <button id="btn-next" type="button" class="btn btn-primary">下一步 →</button>
+      </div>
+    </header>
+
+    <!-- Stepper -->
+    <nav id="step-bar" class="step-bar" aria-label="步骤切换"></nav>
+
+    <!-- Explanation Banner -->
+    <section id="explain-card" class="explain-card" aria-live="polite">
+      <div class="explain-top">
+        <div class="explain-title-row">
+          <span id="ex-badge" class="badge badge-primary"></span>
+          <span id="ex-title" class="explain-title"></span>
+        </div>
+        <span id="ex-map" class="explain-map"></span>
+      </div>
+      <p id="ex-desc" class="explain-desc"></p>
+    </section>
+
+    <!-- TIER 1: CONTROL PLANE -->
+    <section class="tier" aria-label="第一层：控制平面与持久化快照">
+      <div class="tier-head">
+        <div class="tier-title">
+          <span class="tier-tag">TIER 1</span>
+          <span>控制平面与持久化快照（不碰海量实时业务数据流）</span>
+        </div>
+        <span class="tier-sub">Application 模式 · K8s ConfigMap HA（免 ZooKeeper）</span>
+      </div>
+
+      <div class="ctrl-grid">
+        <div id="c-plat" class="panel">
+          <div class="panel-title">实时平台 + Flink K8s Operator</div>
+          <p class="panel-desc">把 Flink SQL + Connector 镜像 + 资源/CP/TTL 封装成 FlinkDeployment YAML，交给 K8s 编排启停与 Savepoint 升级。</p>
+        </div>
+
+        <div id="c-jm" class="panel">
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;">
+            <span class="panel-title">JobManager Pod（Active Leader + Standby HA）</span>
+            <span class="tier-sub">ConfigMap 选主</span>
+          </div>
+          <div class="jm-mods">
+            <div id="jm-disp" class="mod-box">
+              <div><strong>1. Dispatcher</strong></div>
+              <div style="color:var(--text-muted);font-size:11px;margin-top:2px;">REST / Web UI</div>
+            </div>
+            <div id="jm-master" class="mod-box">
+              <div><strong>2. JobMaster</strong></div>
+              <div style="color:var(--text-muted);font-size:11px;margin-top:2px;">调度 + CP 协调</div>
+            </div>
+            <div id="jm-rm" class="mod-box">
+              <div><strong>3. ResourceMgr</strong></div>
+              <div style="color:var(--text-muted);font-size:11px;margin-top:2px;">申 TM Pod / 管 Slot</div>
+            </div>
+          </div>
+        </div>
+
+        <div id="c-cp" class="panel" style="display:flex;flex-direction:column;justify-content:space-between;">
+          <div>
+            <div class="panel-title">共享快照存储（S3 / OSS / HDFS）</div>
+            <p class="panel-desc">仅定期异步保存有状态算子的 RocksDB 增量 SST（Key 带 2 字节 KG 前缀）与 Kafka Offset。</p>
+          </div>
+          <div style="font-family:var(--font-mono);font-size:11.5px;color:var(--text-muted);margin-top:8px;padding-top:6px;border-top:1px dashed var(--border);">s3://flink/chk-1024/</div>
+        </div>
+      </div>
+    </section>
+
+    <!-- TIER 2: LOGICAL CHAINS -->
+    <section class="tier" aria-label="第二层：逻辑算子链拓扑">
+      <div class="tier-head">
+        <div class="tier-title">
+          <span class="tier-tag">TIER 2</span>
+          <span>逻辑算子链拓扑（JobGraph：4 条算子链 · 最大并行度 P=4 ⇒ 只需 4 个 Slot）</span>
+        </div>
+        <span class="tier-sub">全员同时开机常驻，无 Spark 落盘批屏障</span>
+      </div>
+
+      <div class="svg-card">
+        <svg viewBox="0 0 860 112" role="img" aria-label="Flink 4 条算子链拓扑图">
+          <defs>
+            <marker id="ar-w" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="5" markerHeight="5" orient="auto">
+              <path d="M 0 1.5 L 9 5 L 0 8.5 z" fill="var(--warning)"/>
+            </marker>
+            <marker id="ar-p" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="5" markerHeight="5" orient="auto">
+              <path d="M 0 1.5 L 9 5 L 0 8.5 z" fill="var(--primary)"/>
+            </marker>
+          </defs>
+          <line id="le-12" x1="208" y1="56" x2="262" y2="56" stroke="var(--warning)" stroke-width="2" marker-end="url(#ar-w)"/>
+          <line id="le-23" x1="448" y1="56" x2="502" y2="56" stroke="var(--warning)" stroke-width="2" marker-end="url(#ar-w)"/>
+          <line id="le-34" x1="688" y1="56" x2="732" y2="56" stroke="var(--primary)" stroke-width="2" marker-end="url(#ar-p)"/>
+
+          <text x="235" y="44" text-anchor="middle" font-size="12" font-weight="700" fill="var(--warning)">keyBy</text>
+          <text x="235" y="75" text-anchor="middle" font-size="12" fill="var(--text-muted)">(oid)</text>
+          <text x="475" y="44" text-anchor="middle" font-size="12" font-weight="700" fill="var(--warning)">keyBy</text>
+          <text x="475" y="75" text-anchor="middle" font-size="12" fill="var(--text-muted)">(city)</text>
+          <text x="710" y="44" text-anchor="middle" font-size="12" font-weight="700" fill="var(--primary)">rebal</text>
+          <text x="710" y="75" text-anchor="middle" font-size="12" fill="var(--text-muted)">4→2</text>
+
+          <g id="lc-1" style="transition:opacity .2s">
+            <rect x="8" y="16" width="200" height="80" rx="8" fill="var(--surface-subtle)" stroke="var(--success)" stroke-width="1.6"/>
+            <text x="20" y="37" font-size="12" font-weight="700" fill="var(--success)">Chain 1 · 并行度 P=4</text>
+            <text x="20" y="59" font-size="12" font-family="ui-monospace, Menlo, monospace" fill="var(--text)">Kafka→WM→Filter→Map</text>
+            <text x="20" y="81" font-size="12" fill="var(--text-muted)">链内同线程 · 零序列化</text>
+          </g>
+          <g id="lc-2" style="transition:opacity .2s">
+            <rect x="266" y="16" width="182" height="80" rx="8" fill="var(--surface-subtle)" stroke="var(--primary)" stroke-width="1.6"/>
+            <text x="278" y="37" font-size="12" font-weight="700" fill="var(--primary)">Chain 2 · 并行度 P=4</text>
+            <text x="278" y="59" font-size="12" font-family="ui-monospace, Menlo, monospace" fill="var(--text)">双流 Join (order_id)</text>
+            <text x="278" y="81" font-size="12" fill="var(--text-muted)">RocksDB + State TTL</text>
+          </g>
+          <g id="lc-3" style="transition:opacity .2s">
+            <rect x="506" y="16" width="182" height="80" rx="8" fill="var(--surface-subtle)" stroke="var(--primary)" stroke-width="1.6"/>
+            <text x="518" y="37" font-size="12" font-weight="700" fill="var(--primary)">Chain 3 · 并行度 P=4</text>
+            <text x="518" y="59" font-size="12" font-family="ui-monospace, Menlo, monospace" fill="var(--text)">Tumbling Window Agg</text>
+            <text x="518" y="81" font-size="12" fill="var(--text-muted)">RocksDB 窗口状态</text>
+          </g>
+          <g id="lc-4" style="transition:opacity .2s">
+            <rect x="736" y="16" width="116" height="80" rx="8" fill="var(--surface-subtle)" stroke="var(--border-strong)" stroke-width="1.6"/>
+            <text x="746" y="37" font-size="12" font-weight="700" fill="var(--text)">Chain 4 · P=2</text>
+            <text x="746" y="59" font-size="12" font-family="ui-monospace, Menlo, monospace" fill="var(--text)">Doris Sink</text>
+            <text x="746" y="81" font-size="12" fill="var(--text-muted)">2PC 精准一次</text>
+          </g>
+        </svg>
+      </div>
+    </section>
+
+    <!-- TIER 3: PHYSICAL CLUSTER + STREAMING SHUFFLE -->
+    <section class="tier" aria-label="第三层：物理分布式集群与流式 Shuffle">
+      <div class="tier-head">
+        <div class="tier-title">
+          <span class="tier-tag">TIER 3</span>
+          <span>物理分布式集群（2 台 TM × 2 Slot = 4 Slot · 14 个常驻线程 + 本机/跨机流式 Shuffle）</span>
+        </div>
+        <span id="tm-status" class="tier-sub"></span>
+      </div>
+
+      <!-- 2 TaskManagers -->
+      <div id="tm-grid" class="tm-grid"></div>
+
+      <!-- Streaming Shuffle Layer SVG -->
+      <div id="net-bus" class="svg-card">
+        <div style="display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px;margin-bottom:8px;font-size:12.5px;">
+          <strong style="color:var(--warning);">⇄ 第三层核心：流式 Shuffle 交换层（ResultPartition → Netty TCP 多路复用 → InputGate）</strong>
+          <span id="net-detail" class="tier-sub"></span>
+        </div>
+        <svg viewBox="0 0 860 116" role="img" aria-label="Flink 第三层流式 Shuffle 交换网">
+          <defs>
+            <marker id="sh-w" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="5" markerHeight="5" orient="auto-start-reverse">
+              <path d="M 0 1.5 L 9 5 L 0 8.5 z" fill="var(--warning)"/>
+            </marker>
+            <marker id="sh-p" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="5" markerHeight="5" orient="auto-start-reverse">
+              <path d="M 0 1.5 L 9 5 L 0 8.5 z" fill="var(--primary)"/>
+            </marker>
+          </defs>
+          <rect x="8" y="10" width="234" height="96" rx="8" fill="var(--surface-subtle)" stroke="var(--success)" stroke-width="1.4"/>
+          <text x="125" y="30" text-anchor="middle" font-size="12" font-weight="700" fill="var(--success)">TM 1 Shuffle 内存缓冲池</text>
+          <rect x="20" y="39" width="210" height="24" rx="4" fill="var(--surface)" stroke="var(--border-strong)"/>
+          <text x="125" y="55" text-anchor="middle" font-size="11.5" font-family="ui-monospace, Menlo, monospace" fill="var(--text)">ResultPartition (发往 KG0~127)</text>
+          <rect x="20" y="71" width="210" height="24" rx="4" fill="var(--surface)" stroke="var(--border-strong)"/>
+          <text x="125" y="87" text-anchor="middle" font-size="11.5" font-family="ui-monospace, Menlo, monospace" fill="var(--text)">InputGate (收 KG0~63 · 含本机)</text>
+
+          <rect x="618" y="10" width="234" height="96" rx="8" fill="var(--surface-subtle)" stroke="var(--success)" stroke-width="1.4"/>
+          <text x="735" y="30" text-anchor="middle" font-size="12" font-weight="700" fill="var(--success)">TM 2 Shuffle 内存缓冲池</text>
+          <rect x="630" y="39" width="210" height="24" rx="4" fill="var(--surface)" stroke="var(--border-strong)"/>
+          <text x="735" y="55" text-anchor="middle" font-size="11.5" font-family="ui-monospace, Menlo, monospace" fill="var(--text)">ResultPartition (发往 KG0~127)</text>
+          <rect x="630" y="71" width="210" height="24" rx="4" fill="var(--surface)" stroke="var(--border-strong)"/>
+          <text x="735" y="87" text-anchor="middle" font-size="11.5" font-family="ui-monospace, Menlo, monospace" fill="var(--text)">InputGate (收 KG64~127 · 含本机)</text>
+
+          <path id="sh-e1" d="M 244 48 C 360 48, 500 82, 616 82" fill="none" stroke="var(--warning)" stroke-width="2.2" marker-end="url(#sh-w)"/>
+          <path id="sh-e2" d="M 616 48 C 500 48, 360 82, 244 82" fill="none" stroke="var(--warning)" stroke-width="2.2" stroke-dasharray="5 3" marker-end="url(#sh-w)"/>
+          <line id="sh-e3" x1="246" y1="22" x2="614" y2="22" stroke="var(--primary)" stroke-width="1.6" stroke-dasharray="4 3" marker-start="url(#sh-p)" marker-end="url(#sh-p)"/>
+
+          <rect x="336" y="8" width="188" height="24" rx="12" fill="var(--surface)" stroke="var(--primary)"/>
+          <text x="430" y="24" text-anchor="middle" font-size="12" font-weight="600" fill="var(--primary)">rebalance(4→2) &amp; Credit 反压</text>
+          <rect x="326" y="52" width="208" height="26" rx="13" fill="var(--surface)" stroke="var(--warning)" stroke-width="1.5"/>
+          <text x="430" y="69" text-anchor="middle" font-size="12" font-weight="700" fill="var(--warning)">Netty TCP 跨机流式 Shuffle</text>
+          <text x="430" y="102" text-anchor="middle" font-size="12" fill="var(--text-muted)">keyBy(order_id) / keyBy(city) · 纯内存毫秒直推 · 不落盘 · 不经 JM</text>
+        </svg>
+      </div>
+
+      <!-- External Source & Sink -->
+      <div class="ext-grid">
+        <div id="ext-src" class="ext-card">
+          <div>
+            <div class="panel-title">上游数据源：Kafka Cluster</div>
+            <div class="panel-desc">orders / payments 各 4 个 Partition，由 4 个 Chain 1 线程并发拉取</div>
+          </div>
+          <span class="kg-pill">P0 ~ P3</span>
+        </div>
+        <div id="ext-sink" class="ext-card">
+          <div>
+            <div class="panel-title">下游业务存储：Doris / Iceberg</div>
+            <div class="panel-desc">仅 Slot 0 和 Slot 2 跑 Sink[0]、Sink[1]（P=2），降低外部连接数</div>
+          </div>
+          <span class="kg-pill">2PC Sink</span>
+        </div>
+      </div>
+    </section>
+
+    <div class="kbd-hint">提示：支持键盘 <kbd>←</kbd> <kbd>→</kbd> 切换步骤，支持离线浏览器直接打开</div>
+  </main>
+
+  <script>
+    const tms = [
+      {
+        name: 'TaskManager 1（K8s Pod A · 4C 16G JVM）',
+        slots: [
+          {
+            id: 'Slot 0（托管内存 50% · 含 4 个线程）',
+            kg: 'KG 0 ~ 31',
+            threads: [
+              { k: 'c1', label: 'Thread 1 · Chain1[0]：Kafka(P0)→WM→Filter→Map' },
+              { k: 'c2', label: 'Thread 2 · Chain2[0]：Join[0] (KG0~31 · RocksDB)' },
+              { k: 'c3', label: 'Thread 3 · Chain3[0]：WinAgg[0] (KG0~31 · RocksDB)' },
+              { k: 'c4', label: 'Thread 4 · Chain4[0]：Doris Sink[0] (2PC)' }
+            ]
+          },
+          {
+            id: 'Slot 1（托管内存 50% · 含 3 个线程 · 无 Sink）',
+            kg: 'KG 32 ~ 63',
+            threads: [
+              { k: 'c1', label: 'Thread 5 · Chain1[1]：Kafka(P1)→WM→Filter→Map' },
+              { k: 'c2', label: 'Thread 6 · Chain2[1]：Join[1] (KG32~63 · RocksDB)' },
+              { k: 'c3', label: 'Thread 7 · Chain3[1]：WinAgg[1] (KG32~63 · RocksDB)' }
+            ]
+          }
+        ]
+      },
+      {
+        name: 'TaskManager 2（K8s Pod B · 4C 16G JVM）',
+        slots: [
+          {
+            id: 'Slot 2（托管内存 50% · 含 4 个线程）',
+            kg: 'KG 64 ~ 95',
+            threads: [
+              { k: 'c1', label: 'Thread 8 · Chain1[2]：Kafka(P2)→WM→Filter→Map' },
+              { k: 'c2', label: 'Thread 9 · Chain2[2]：Join[2] (KG64~95 · RocksDB)' },
+              { k: 'c3', label: 'Thread 10 · Chain3[2]：WinAgg[2] (KG64~95 · RocksDB)' },
+              { k: 'c4', label: 'Thread 11 · Chain4[1]：Doris Sink[1] (2PC)' }
+            ]
+          },
+          {
+            id: 'Slot 3（托管内存 50% · 含 3 个线程 · 无 Sink）',
+            kg: 'KG 96 ~ 127',
+            threads: [
+              { k: 'c1', label: 'Thread 12 · Chain1[3]：Kafka(P3)→WM→Filter→Map' },
+              { k: 'c2', label: 'Thread 13 · Chain2[3]：Join[3] (KG96~127 · RocksDB)' },
+              { k: 'c3', label: 'Thread 14 · Chain3[3]：WinAgg[3] (KG96~127 · RocksDB)' }
+            ]
+          }
+        ]
+      }
+    ];
+
+    const steps = [
+      {
+        num: 'STEP 0', label: '全景五层嵌套', badge: '全栈视角', tone: 'primary',
+        title: 'JM → 2 台 TM → 4 个 Slot → 14 个常驻线程 → 4 条算子链 + 流式 Shuffle',
+        map: '最大并行度 P=4 ⇒ 只需 4 个 Slot 跑完 4+4+4+2=14 个 SubTask',
+        desc: '由于默认开启 Slot 共享，轻重算子链合租进同一个 Slot；又因 Sink 并行度只有 2，只有 Slot 0 和 Slot 2 各多 1 个 Sink 线程。点击步骤 1 → 6 逐帧追踪从提交 SQL 到跨 TM 流式 Shuffle 与增量 Checkpoint 的全过程。',
+        ctrl: ['c-plat', 'c-jm', 'c-cp'], jmMods: ['jm-disp', 'jm-master', 'jm-rm'],
+        chains: ['lc-1', 'lc-2', 'lc-3', 'lc-4'], hiThreads: [], hiCls: '',
+        netState: '', flowShuffle: false,
+        netText: 'TM 1 ⇄ TM 2 建有 Netty TCP 长连接，承载全部跨机 keyBy & rebalance 流',
+        tmStatus: '2 台 TM × 2 Slot = 4 Slot，共 14 个常驻流式线程', src: true, sink: true
+      },
+      {
+        num: 'STEP 1', label: '平台提交 SQL', badge: 'Application 模式', tone: 'primary',
+        title: '实时平台把 Flink SQL 封装成 YAML，K8s Operator 拉起 JobManager Pod',
+        map: '平台 → K8s Operator → JobManager Pod (Dispatcher → JobMaster)',
+        desc: 'K8s 本身不认识 SQL。平台把 SQL + Connector 镜像 + 资源/CP/TTL 参数渲染成 FlinkDeployment YAML；Operator 拉起 JobManager Pod（ConfigMap 选出 Active Leader），在 JM 内运行 main() 编译出 4 条算子链。',
+        ctrl: ['c-plat', 'c-jm'], jmMods: ['jm-disp', 'jm-master'],
+        chains: ['lc-1', 'lc-2', 'lc-3', 'lc-4'], hiThreads: [], hiCls: '',
+        netState: '', flowShuffle: false,
+        netText: '尚未产生业务流传输（控制面正在编译 JobGraph）',
+        tmStatus: 'TM Pod 尚未拉起，正在规划 4 个 Slot 拓扑', src: false, sink: false
+      },
+      {
+        num: 'STEP 2', label: '拉 TM & 划 Slot', badge: '资源编排', tone: 'ok',
+        title: 'ResourceManager 动态拉起 2 台 TM Pod，划出 4 个 Slot 并分配 128 个 KeyGroup',
+        map: 'JobManager (RM + JobMaster) → K8s 拉起 TM1 / TM2 → 4 Slots',
+        desc: 'JobMaster 算出最大并行度为 4，向 ResourceManager 要 4 个 Slot；RM 调 K8s API 拉起 2 台 TM Pod，把 128 个 KeyGroup 均分为 4 段（KG0~31、32~63、64~95、96~127），14 个线程全部开机就绪！',
+        ctrl: ['c-jm'], jmMods: ['jm-master', 'jm-rm'],
+        chains: [], hiThreads: ['c1', 'c2', 'c3', 'c4'], hiCls: 'th-ok',
+        netState: '', flowShuffle: false,
+        netText: 'JM 下发 14 个 SubTask 到 4 个 Slot，建立 TM1 ⇄ TM2 TCP 长连接',
+        tmStatus: '4 个 Slot 全部就绪，14 个线程常驻待命', src: false, sink: false
+      },
+      {
+        num: 'STEP 3', label: '链内同线程清洗', badge: 'Chain 1 直通', tone: 'ok',
+        title: '4 个 Chain 1 线程并发消费 Kafka 4 分区，链内方法直调零序列化',
+        map: 'Kafka (P0~P3) → 4 个 Chain1 线程（Source→WM→Filter→Map）',
+        desc: 'Slot 0~3 里的 Thread 1/5/8/12 同时拉取 Kafka P0~P3 实时事件。每个线程内「读取 → 提取 Watermark → Filter → Map」以 Java 方法直调一口气跑完，无状态不存快照，零线程切换！',
+        ctrl: [], jmMods: [],
+        chains: ['lc-1'], hiThreads: ['c1'], hiCls: 'th-ok',
+        netState: '', flowShuffle: false,
+        netText: 'Chain 1 内部纯单线程直通，尚未跨机器转发',
+        tmStatus: '4 个 Chain 1 线程满速并行消费 Kafka', src: true, sink: false
+      },
+      {
+        num: 'STEP 4', label: '本机/跨机 Shuffle', badge: '流式 Shuffle', tone: 'warn',
+        title: '遇 keyBy(order_id) / keyBy(city) 断链：同机走内存，跨机走 Netty TCP 实时直推',
+        map: 'ResultPartition ══ Local / Netty TCP ══▶ InputGate (不落盘 · 不经 JM)',
+        desc: '数据离开 Chain 1 计算 murmurHash(key) % 128 得到 KeyGroup：目标 KG 在本台 TM（Slot 0 ↔ Slot 1）走 LocalInputChannel 纯内存直传；在另一台 TM（TM1 ⇄ TM2）立刻经 Netty TCP 多路复用长连接毫秒级直推！',
+        ctrl: [], jmMods: [],
+        chains: ['lc-2', 'lc-3'], hiThreads: ['c2', 'c3'], hiCls: 'th-warn',
+        netState: 'warn', flowShuffle: true,
+        netText: '⇄ 活跃：本机 LocalInputChannel + 跨机 Netty TCP 双向实时流式 Shuffle',
+        tmStatus: 'Chain 2 (Join) 与 Chain 3 (WindowAgg) 在线实时接收并更新状态', src: false, sink: false
+      },
+      {
+        num: 'STEP 5', label: 'RocksDB & 2PC Sink', badge: '状态与写出', tone: 'primary',
+        title: 'Chain 2/3 读写各 Slot 独立 RocksDB 托管内存；Chain 4 以 2PC 写入下游',
+        map: 'RocksDB (每 Slot 独占 50% 托管内存) → Rebalance(4→2) → Doris/Iceberg',
+        desc: '每个 Slot 静态隔离 50% 托管内存给 RocksDB 暂存 Join 和窗口中间状态（配 State TTL 防膨胀）。窗口触发后，4 个 Chain 3 线程经 rebalance(4→2) 发给 Slot 0 和 Slot 2 的 2 个 Sink 线程，以 2PC 写入 Doris/Iceberg。',
+        ctrl: [], jmMods: [],
+        chains: ['lc-3', 'lc-4'], hiThreads: ['c3', 'c4'], hiCls: 'th-hi',
+        netState: 'ok', flowShuffle: true,
+        netText: '⇄ Chain 3 (P=4) → Chain 4 Sink (P=2) 汇聚写出；下游满则触发 Credit 反压',
+        tmStatus: '仅 Slot 0 和 Slot 2 的 Sink 线程连接外部 Doris/Iceberg，降低连接数', src: false, sink: true
+      },
+      {
+        num: 'STEP 6', label: '异步增量 Checkpoint', badge: '容错与扩缩容', tone: 'ok',
+        title: 'JobMaster 定时下发 Barrier，4 个 Slot 异步上传有状态算子 RocksDB 增量 SST 到 S3',
+        map: 'JobMaster 发 Barrier → 有状态算子异步快照 → S3/HDFS',
+        desc: '不是每算一条就存 DB！每隔如 1 分钟 JobMaster 下发 Checkpoint Barrier：无状态算子（Filter/Map）不存快照，Source 仅存几十字节 Kafka Offset，Join/Agg 后台异步把 RocksDB 新生成的 SST（带 2 字节 KG 前缀）传到 S3 兜底容灾。',
+        ctrl: ['c-jm', 'c-cp'], jmMods: ['jm-master'],
+        chains: ['lc-1', 'lc-2', 'lc-3', 'lc-4'], hiThreads: ['c2', 'c3'], hiCls: 'th-ok',
+        netState: 'ok', flowShuffle: false,
+        netText: '✓ Barrier 沿流推进 · 仅上传有状态算子增量 SST + Kafka Offset 到 S3',
+        tmStatus: '4 个 Slot 后台线程异步上传 RocksDB 增量快照，全部 Ack 后 CP 成功', src: false, sink: true
+      }
+    ];
+
+    let cur = 0;
+    let timer = null;
+
+    function render() {
+      const s = steps[cur];
+
+      const bar = document.getElementById('step-bar');
+      bar.innerHTML = steps.map((st, i) => `
+        <button data-i="${i}" type="button" class="step-btn ${i === cur ? 'active' : (i < cur && cur > 0 ? 'passed' : '')}">
+          <span class="step-num">${st.num}</span>
+          <span class="step-label">${st.label}</span>
+        </button>
+      `).join('');
+      bar.querySelectorAll('button').forEach(b => b.addEventListener('click', () => { stopPlay(); cur = Number(b.dataset.i); render(); }));
+
+      document.getElementById('btn-prev').disabled = cur === 0;
+      document.getElementById('btn-next').disabled = cur === steps.length - 1;
+
+      const exCard = document.getElementById('explain-card');
+      exCard.className = `explain-card ${s.tone === 'warn' ? 'tone-warn' : s.tone === 'ok' ? 'tone-ok' : ''}`;
+      const badge = document.getElementById('ex-badge');
+      badge.textContent = s.badge;
+      badge.className = `badge ${s.tone === 'warn' ? 'badge-warn' : s.tone === 'ok' ? 'badge-ok' : 'badge-primary'}`;
+      document.getElementById('ex-title').textContent = s.title;
+      document.getElementById('ex-map').textContent = s.map;
+      document.getElementById('ex-desc').textContent = s.desc;
+
+      ['c-plat', 'c-jm', 'c-cp'].forEach(id => {
+        const el = document.getElementById(id);
+        const on = s.ctrl.includes(id);
+        el.classList.toggle('is-active', on && cur !== 0);
+        el.classList.toggle('is-dimmed', !on && cur !== 0);
+      });
+      ['jm-disp', 'jm-master', 'jm-rm'].forEach(id => {
+        document.getElementById(id).classList.toggle('is-hi', s.jmMods.includes(id) && cur !== 0);
+      });
+
+      ['lc-1', 'lc-2', 'lc-3', 'lc-4'].forEach(id => {
+        document.getElementById(id).style.opacity = (cur === 0 || s.chains.includes(id)) ? '1' : '0.28';
+      });
+
+      const bus = document.getElementById('net-bus');
+      bus.classList.toggle('is-warn', s.netState === 'warn');
+      bus.classList.toggle('is-ok', s.netState === 'ok');
+      ['sh-e1', 'sh-e2', 'sh-e3'].forEach(id => {
+        document.getElementById(id).classList.toggle('edge-flowing', s.flowShuffle);
+      });
+      document.getElementById('net-detail').textContent = s.netText;
+      document.getElementById('tm-status').textContent = s.tmStatus;
+
+      const srcEl = document.getElementById('ext-src');
+      srcEl.classList.toggle('is-active', s.src && cur !== 0);
+      srcEl.classList.toggle('is-dimmed', !s.src && cur !== 0);
+      const sinkEl = document.getElementById('ext-sink');
+      sinkEl.classList.toggle('is-active', s.sink && cur !== 0);
+      sinkEl.classList.toggle('is-dimmed', !s.sink && cur !== 0);
+
+      document.getElementById('tm-grid').innerHTML = tms.map(tm => `
+        <article class="tm-card ${cur === 1 ? 'is-dimmed' : ''}">
+          <div class="tm-head">
+            <span class="tm-name">${tm.name}</span>
+            <span class="tier-sub">2 Slots · Netty + RocksDB</span>
+          </div>
+          ${tm.slots.map((sl, idx) => `
+            <div class="slot-box">
+              <div class="slot-head">
+                <span class="slot-title">${sl.id}</span>
+                <span class="kg-pill">${sl.kg}</span>
+              </div>
+              ${sl.threads.map(th => {
+                const hit = s.hiThreads.includes(th.k);
+                const cls = (cur !== 0 && hit) ? s.hiCls : (cur !== 0 && s.hiThreads.length > 0 ? 'is-dimmed' : '');
+                return `<div class="thread-item ${cls}" title="${th.label}">${th.label}</div>`;
+              }).join('')}
+            </div>
+            ${idx === 0 ? `<div class="local-shuf ${s.netState === 'warn' ? 'is-warn' : ''}">↕ 本机内存 Shuffle（LocalInputChannel：同 TM 跨 Slot 走内存，零网卡）</div>` : ''}
+          `).join('')}
+        </article>
+      `).join('');
+    }
+
+    function stopPlay() {
+      if (timer) { clearInterval(timer); timer = null; }
+      const b = document.getElementById('btn-play');
+      b.textContent = '▶ 自动演示';
+      b.classList.remove('btn-playing');
+    }
+
+    document.getElementById('btn-play').addEventListener('click', () => {
+      if (timer) { stopPlay(); return; }
+      if (cur === steps.length - 1) cur = 0;
+      render();
+      const b = document.getElementById('btn-play');
+      b.textContent = '⏸ 暂停演示';
+      b.classList.add('btn-playing');
+      timer = setInterval(() => {
+        if (cur < steps.length - 1) { cur++; render(); } else { stopPlay(); }
+      }, 2800);
+    });
+
+    document.getElementById('btn-prev').addEventListener('click', () => { stopPlay(); if (cur > 0) { cur--; render(); } });
+    document.getElementById('btn-next').addEventListener('click', () => { stopPlay(); if (cur < steps.length - 1) { cur++; render(); } });
+    document.addEventListener('keydown', e => {
+      if (e.key === 'ArrowRight' && cur < steps.length - 1) { stopPlay(); cur++; render(); }
+      else if (e.key === 'ArrowLeft' && cur > 0) { stopPlay(); cur--; render(); }
+    });
+
+    const themeBtn = document.getElementById('btn-theme');
+    function applyTheme(dark) {
+      document.documentElement.setAttribute('data-theme', dark ? 'dark' : 'light');
+      themeBtn.textContent = dark ? '☀ 亮色' : '🌙 暗色';
+    }
+    let isDark = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches;
+    applyTheme(isDark);
+    themeBtn.addEventListener('click', () => { isDark = !isDark; applyTheme(isDark); });
+
+    render();
+  </script>
+</body>
+</html>

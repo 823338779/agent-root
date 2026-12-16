@@ -6,6 +6,7 @@
 
 | 讲次 | 主题 | 数仓 / 平台岗位高频考点 | 笔记 / 可视化 | 状态 |
 | :--- | :--- | :--- | :--- | :--- |
+| 辅助图 | Flink 生产级全栈架构交互图（JM × TM × Slot × Thread × 算子链 × 流式 Shuffle） | 控制面 + 逻辑算子链 + 物理集群 5 层嵌套 + 本机/跨机 Shuffle + 增量 CP | [flink-full-architecture.html](./flink-full-architecture.html) | 已完成 |
 | 第 1 讲 | 核心架构、执行模型与部署模式 | JobManager / TaskManager / Slot、Operator Chain、部署模式、on K8s、并行计算与 KeyGroup | [01-architecture-and-deployment.md](./01-architecture-and-deployment.md) · [互动图解](./01-architecture-visual.html) | 已完成 |
 | 第 2 讲 | 时间语义、Watermark 与窗口机制 | Event Time vs Processing Time、Watermark 乱序传播与多流对齐、滑动/滚动/会话窗口、迟到数据兜底 | `02-time-watermark-window.md` | 待开始 |
 | 第 3 讲 | State、Checkpoint 与 Exactly-Once | Keyed/Operator State、RocksDB 状态后端与增量 CP、Chandy-Lamporte Barrier（对齐/非对齐）、端到端 2PC | `03-state-checkpoint-exactly-once.md` | 待开始 |
