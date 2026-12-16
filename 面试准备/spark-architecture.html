@@ -3,451 +3,1468 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Spark 分布式全栈架构图（集群 × Stage × RDD × Shuffle）</title>
-  <script src="https://www.gstatic.com/antigravity/web/dev/tailwindcss.min.js"></script>
+  <meta name="description" content="Spark 分布式全栈架构交互式演示：控制平面、逻辑 DAG（Stage / RDD / Shuffle / Broadcast）与物理 Worker 集群三层联动。" />
+  <title>Spark 分布式全栈架构图 · 集群 × Stage × RDD × Shuffle</title>
   <style>
-    .panel-active {
-      border-color: var(--primary) !important;
-      box-shadow: 0 0 0 1px color-mix(in srgb, var(--primary) 35%, transparent);
+    :root {
+      --bg: #f6f8fb;
+      --surface: #ffffff;
+      --surface-subtle: #f1f5f9;
+      --surface-hover: #eef2f7;
+      --border: #dfe5ef;
+      --border-strong: #cbd5e1;
+      --text: #0f172a;
+      --text-secondary: #475569;
+      --text-muted: #64748b;
+
+      --primary: #2563eb;
+      --primary-soft: rgba(37, 99, 235, 0.08);
+      --primary-border: rgba(37, 99, 235, 0.35);
+      --primary-fg: #ffffff;
+
+      --shuffle: #c26d0a;
+      --shuffle-soft: rgba(217, 119, 6, 0.09);
+      --shuffle-border: rgba(217, 119, 6, 0.38);
+
+      --broadcast: #047857;
+      --broadcast-soft: rgba(5, 150, 105, 0.09);
+      --broadcast-border: rgba(5, 150, 105, 0.38);
+
+      --b0-bg: #dbeafe; --b0-fg: #1d4ed8;
+      --b1-bg: #fef3c7; --b1-fg: #b45309;
+      --b2-bg: #d1fae5; --b2-fg: #047857;
+
+      --shadow-sm: 0 1px 2px rgba(15, 23, 42, 0.04);
+      --shadow-md: 0 4px 14px rgba(15, 23, 42, 0.05), 0 1px 3px rgba(15, 23, 42, 0.04);
+      --radius-lg: 14px;
+      --radius-md: 10px;
+      --radius-sm: 6px;
+
+      --font-sans: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+      --font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace;
     }
-    .mod-active {
-      border-color: var(--primary) !important;
-      background-color: color-mix(in srgb, var(--primary) 16%, var(--content)) !important;
-      color: var(--primary) !important;
+
+    [data-theme="dark"] {
+      --bg: #0d1117;
+      --surface: #151b23;
+      --surface-subtle: #1c2430;
+      --surface-hover: #222c3a;
+      --border: #283344;
+      --border-strong: #37465c;
+      --text: #eef2f6;
+      --text-secondary: #a7b4c6;
+      --text-muted: #7f8ea3;
+
+      --primary: #3b82f6;
+      --primary-soft: rgba(59, 130, 246, 0.14);
+      --primary-border: rgba(59, 130, 246, 0.48);
+      --primary-fg: #ffffff;
+
+      --shuffle: #f59e0b;
+      --shuffle-soft: rgba(245, 158, 11, 0.13);
+      --shuffle-border: rgba(245, 158, 11, 0.45);
+
+      --broadcast: #10b981;
+      --broadcast-soft: rgba(16, 185, 129, 0.13);
+      --broadcast-border: rgba(16, 185, 129, 0.45);
+
+      --b0-bg: rgba(59, 130, 246, 0.2); --b0-fg: #93c5fd;
+      --b1-bg: rgba(245, 158, 11, 0.2); --b1-fg: #fcd34d;
+      --b2-bg: rgba(16, 185, 129, 0.2); --b2-fg: #6ee7b7;
+
+      --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.25);
+      --shadow-md: 0 6px 18px rgba(0, 0, 0, 0.32);
+    }
+
+    *, *::before, *::after { box-sizing: border-box; }
+
+    html, body {
+      margin: 0;
+      padding: 0;
+      background: var(--bg);
+      color: var(--text);
+      font-family: var(--font-sans);
+      font-size: 14px;
+      line-height: 1.55;
+      -webkit-font-smoothing: antialiased;
+      transition: background-color 0.2s ease, color 0.2s ease;
+    }
+
+    .page {
+      max-width: 1180px;
+      margin: 0 auto;
+      padding: 20px 20px 36px;
+      display: flex;
+      flex-direction: column;
+      gap: 18px;
+    }
+
+    /* Header */
+    .header {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: flex-start;
+      justify-content: space-between;
+      gap: 14px;
+      padding-bottom: 16px;
+      border-bottom: 1px solid var(--border);
+    }
+
+    .title-group h1 {
+      margin: 0;
+      font-size: 20px;
+      font-weight: 700;
+      letter-spacing: -0.02em;
+      color: var(--text);
+    }
+
+    .sql-strip {
+      margin-top: 8px;
+      display: inline-flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 6px;
+      padding: 6px 10px;
+      border-radius: var(--radius-sm);
+      background: var(--surface);
+      border: 1px solid var(--border);
+      font-family: var(--font-mono);
+      font-size: 12px;
+      color: var(--text-secondary);
+      box-shadow: var(--shadow-sm);
+    }
+
+    .sql-kw {
+      color: var(--primary);
       font-weight: 600;
     }
-    .shuf-active {
-      border-color: var(--warning) !important;
-      background-color: color-mix(in srgb, var(--warning) 16%, var(--content)) !important;
-      color: var(--warning) !important;
+
+    .sql-tbl {
+      color: var(--text);
+      font-weight: 600;
     }
-    .bc-active {
-      border-color: var(--success) !important;
-      background-color: color-mix(in srgb, var(--success) 14%, var(--content)) !important;
-      color: var(--success) !important;
+
+    .sql-small {
+      color: var(--broadcast);
+      font-weight: 600;
     }
-    .dimmed { opacity: 0.45; transition: opacity 0.2s ease; }
-    .lit { opacity: 1; transition: opacity 0.2s ease; }
-    .pill-primary {
-      background-color: color-mix(in srgb, var(--primary) 14%, transparent);
+
+    .toolbar {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+
+    .btn {
+      appearance: none;
+      border: 1px solid var(--border);
+      background: var(--surface);
+      color: var(--text);
+      font-family: var(--font-sans);
+      font-size: 13px;
+      font-weight: 500;
+      padding: 7px 13px;
+      border-radius: 8px;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      box-shadow: var(--shadow-sm);
+      transition: background-color 0.15s ease, border-color 0.15s ease, transform 0.1s ease, opacity 0.15s ease;
+    }
+
+    .btn:hover:not(:disabled) {
+      background: var(--surface-hover);
+      border-color: var(--border-strong);
+    }
+
+    .btn:active:not(:disabled) {
+      transform: translateY(1px);
+    }
+
+    .btn:disabled {
+      opacity: 0.42;
+      cursor: not-allowed;
+    }
+
+    .btn-primary {
+      background: var(--primary);
+      border-color: var(--primary);
+      color: var(--primary-fg);
+    }
+
+    .btn-primary:hover:not(:disabled) {
+      filter: brightness(1.06);
+      background: var(--primary);
+      border-color: var(--primary);
+    }
+
+    .btn-playing {
+      background: var(--shuffle-soft);
+      border-color: var(--shuffle-border);
+      color: var(--shuffle);
+    }
+
+    /* Step Bar */
+    .stepper-wrap {
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+
+    .step-bar {
+      display: grid;
+      grid-template-columns: repeat(7, minmax(120px, 1fr));
+      gap: 8px;
+      overflow-x: auto;
+      padding-bottom: 2px;
+    }
+
+    .step-btn {
+      appearance: none;
+      border: 1px solid var(--border);
+      background: var(--surface);
+      color: var(--text-secondary);
+      border-radius: var(--radius-md);
+      padding: 9px 10px;
+      text-align: left;
+      cursor: pointer;
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+      transition: all 0.16s ease;
+      box-shadow: var(--shadow-sm);
+      font-family: var(--font-sans);
+    }
+
+    .step-btn:hover {
+      border-color: var(--border-strong);
+      background: var(--surface-hover);
+      color: var(--text);
+    }
+
+    .step-btn.active {
+      background: var(--primary);
+      border-color: var(--primary);
+      color: var(--primary-fg);
+      box-shadow: 0 4px 12px rgba(37, 99, 235, 0.22);
+    }
+
+    .step-btn.passed {
+      border-color: var(--primary-border);
+      background: var(--primary-soft);
+      color: var(--text);
+    }
+
+    .step-num {
+      font-family: var(--font-mono);
+      font-size: 11px;
+      opacity: 0.78;
+    }
+
+    .step-label {
+      font-size: 12.5px;
+      font-weight: 600;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    /* Explanation Banner */
+    .explain-card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-left: 4px solid var(--primary);
+      border-radius: var(--radius-lg);
+      padding: 15px 18px;
+      box-shadow: var(--shadow-md);
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      transition: border-left-color 0.2s ease;
+    }
+
+    .explain-card.tone-shuffle { border-left-color: var(--shuffle); }
+    .explain-card.tone-broadcast { border-left-color: var(--broadcast); }
+
+    .explain-top {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+    }
+
+    .explain-title-row {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      flex-wrap: wrap;
+    }
+
+    .badge {
+      display: inline-flex;
+      align-items: center;
+      padding: 3px 9px;
+      border-radius: 999px;
+      font-size: 11.5px;
+      font-weight: 600;
+      letter-spacing: 0.01em;
+    }
+
+    .badge-primary {
+      background: var(--primary-soft);
       color: var(--primary);
-      border: 1px solid color-mix(in srgb, var(--primary) 36%, transparent);
+      border: 1px solid var(--primary-border);
     }
-    .pill-warn {
-      background-color: color-mix(in srgb, var(--warning) 16%, transparent);
-      color: var(--warning);
-      border: 1px solid color-mix(in srgb, var(--warning) 40%, transparent);
+
+    .badge-shuffle {
+      background: var(--shuffle-soft);
+      color: var(--shuffle);
+      border: 1px solid var(--shuffle-border);
     }
-    .pill-ok {
-      background-color: color-mix(in srgb, var(--success) 16%, transparent);
-      color: var(--success);
-      border: 1px solid color-mix(in srgb, var(--success) 40%, transparent);
+
+    .badge-broadcast {
+      background: var(--broadcast-soft);
+      color: var(--broadcast);
+      border: 1px solid var(--broadcast-border);
+    }
+
+    .explain-title {
+      font-size: 15px;
+      font-weight: 700;
+      color: var(--text);
+    }
+
+    .explain-map {
+      font-family: var(--font-mono);
+      font-size: 12px;
+      color: var(--text-muted);
+      background: var(--surface-subtle);
+      padding: 3px 9px;
+      border-radius: var(--radius-sm);
+      border: 1px solid var(--border);
+    }
+
+    .explain-desc {
+      margin: 0;
+      font-size: 13.5px;
+      color: var(--text-secondary);
+      line-height: 1.65;
+    }
+
+    /* Tier Section */
+    .tier {
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+
+    .tier-head {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: baseline;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 0 2px;
+    }
+
+    .tier-title {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      font-size: 13.5px;
+      font-weight: 700;
+      color: var(--text);
+    }
+
+    .tier-tag {
+      font-family: var(--font-mono);
+      font-size: 11px;
+      font-weight: 600;
+      padding: 2px 7px;
+      border-radius: 5px;
+      background: var(--surface-subtle);
+      color: var(--text-secondary);
+      border: 1px solid var(--border);
+    }
+
+    .tier-sub {
+      font-size: 12px;
+      color: var(--text-muted);
+    }
+
+    /* Tier 1 Control Plane */
+    .control-grid {
+      display: grid;
+      grid-template-columns: 2.6fr 5.2fr 2.6fr;
+      gap: 12px;
+    }
+
+    .stack-col {
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+
+    .panel {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-lg);
+      padding: 14px 15px;
+      box-shadow: var(--shadow-sm);
+      transition: opacity 0.22s ease, border-color 0.22s ease, box-shadow 0.22s ease, background-color 0.22s ease;
+    }
+
+    .panel.is-active {
+      border-color: var(--primary);
+      box-shadow: 0 0 0 2px var(--primary-soft), var(--shadow-md);
+    }
+
+    .panel.is-dimmed {
+      opacity: 0.44;
+    }
+
+    .panel-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      margin-bottom: 6px;
+    }
+
+    .panel-title {
+      font-size: 13.5px;
+      font-weight: 700;
+      color: var(--text);
+    }
+
+    .panel-meta {
+      font-family: var(--font-mono);
+      font-size: 11px;
+      color: var(--text-muted);
+    }
+
+    .panel-desc {
+      font-size: 12.5px;
+      color: var(--text-secondary);
+      margin: 0;
+    }
+
+    .driver-mods {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 10px;
+      margin-top: 10px;
+    }
+
+    .mod-box {
+      background: var(--surface-subtle);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-md);
+      padding: 10px 11px;
+      transition: all 0.2s ease;
+    }
+
+    .mod-box.is-active {
+      background: var(--primary-soft);
+      border-color: var(--primary);
+    }
+
+    .mod-name {
+      font-family: var(--font-mono);
+      font-size: 12px;
+      font-weight: 700;
+      color: var(--text);
+    }
+
+    .mod-box.is-active .mod-name {
+      color: var(--primary);
+    }
+
+    .mod-desc {
+      font-size: 11.5px;
+      color: var(--text-secondary);
+      margin-top: 3px;
+    }
+
+    .meta-tables {
+      margin-top: 12px;
+      padding-top: 10px;
+      border-top: 1px dashed var(--border);
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+    }
+
+    .chip {
+      font-family: var(--font-mono);
+      font-size: 11.5px;
+      padding: 2px 8px;
+      border-radius: 5px;
+      background: var(--surface-subtle);
+      border: 1px solid var(--border);
+      color: var(--text-secondary);
+    }
+
+    .chip-bc {
+      background: var(--broadcast-soft);
+      border-color: var(--broadcast-border);
+      color: var(--broadcast);
+      font-weight: 600;
+    }
+
+    /* Tier 2 SVG DAG */
+    .dag-card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-lg);
+      padding: 14px;
+      box-shadow: var(--shadow-sm);
+      overflow-x: auto;
+    }
+
+    .dag-svg {
+      width: 100%;
+      min-width: 760px;
+      height: auto;
+      display: block;
+    }
+
+    .dag-stage {
+      cursor: pointer;
+      transition: opacity 0.22s ease;
+    }
+
+    .dag-stage:hover .stage-rect {
+      stroke: var(--primary);
+    }
+
+    .stage-rect {
+      fill: var(--surface-subtle);
+      stroke: var(--border-strong);
+      stroke-width: 1.4;
+      transition: stroke 0.2s ease, stroke-width 0.2s ease, fill 0.2s ease;
+    }
+
+    .dag-stage.is-active .stage-rect {
+      fill: var(--surface);
+      stroke: var(--primary);
+      stroke-width: 2.2;
+    }
+
+    .dag-stage.is-active.stage-bc .stage-rect {
+      stroke: var(--broadcast);
+    }
+
+    .edge-path {
+      fill: none;
+      stroke-width: 2.2;
+      transition: opacity 0.22s ease, stroke-width 0.22s ease;
+    }
+
+    .edge-shuffle {
+      stroke: var(--shuffle);
+    }
+
+    .edge-broadcast {
+      stroke: var(--broadcast);
+      stroke-dasharray: 6 4;
+    }
+
+    @keyframes flowDash {
+      from { stroke-dashoffset: 24; }
+      to { stroke-dashoffset: 0; }
+    }
+
+    .edge-flowing {
+      stroke-dasharray: 7 5;
+      stroke-width: 2.8;
+      animation: flowDash 0.85s linear infinite;
+    }
+
+    .dag-legend {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      margin-top: 10px;
+      padding-top: 10px;
+      border-top: 1px solid var(--border);
+      font-size: 12px;
+      color: var(--text-muted);
+    }
+
+    .legend-items {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 16px;
+    }
+
+    .legend-item {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+    }
+
+    .legend-line {
+      width: 22px;
+      height: 0;
+      border-top: 2.5px solid var(--shuffle);
+      display: inline-block;
+    }
+
+    .legend-line.bc {
+      border-top: 2.5px dashed var(--broadcast);
+    }
+
+    .legend-dot {
+      width: 9px;
+      height: 9px;
+      border-radius: 3px;
+      background: var(--primary);
+      display: inline-block;
+    }
+
+    /* Tier 3 Physical Cluster */
+    .workers-grid {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 12px;
+    }
+
+    .worker-card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-lg);
+      padding: 14px 15px;
+      box-shadow: var(--shadow-sm);
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      transition: border-color 0.2s ease, box-shadow 0.2s ease;
+    }
+
+    .worker-card.is-running {
+      border-color: var(--primary-border);
+      box-shadow: var(--shadow-md);
+    }
+
+    .worker-card.is-shuffling {
+      border-color: var(--shuffle-border);
+      box-shadow: var(--shadow-md);
+    }
+
+    .worker-card.is-done {
+      border-color: var(--broadcast-border);
+    }
+
+    .worker-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+
+    .worker-name {
+      font-size: 13.5px;
+      font-weight: 700;
+      color: var(--text);
+    }
+
+    .worker-status {
+      font-family: var(--font-mono);
+      font-size: 11px;
+      font-weight: 600;
+      padding: 2px 8px;
+      border-radius: 999px;
+      background: var(--surface-subtle);
+      color: var(--text-muted);
+      border: 1px solid var(--border);
+    }
+
+    .worker-status.st-run {
+      background: var(--primary-soft);
+      color: var(--primary);
+      border-color: var(--primary-border);
+    }
+
+    .worker-status.st-shuf {
+      background: var(--shuffle-soft);
+      color: var(--shuffle);
+      border-color: var(--shuffle-border);
+    }
+
+    .worker-status.st-ok {
+      background: var(--broadcast-soft);
+      color: var(--broadcast);
+      border-color: var(--broadcast-border);
+    }
+
+    .task-list {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+
+    .task-slot {
+      font-family: var(--font-mono);
+      font-size: 12px;
+      padding: 7px 10px;
+      border-radius: var(--radius-sm);
+      background: var(--surface-subtle);
+      border: 1px solid var(--border);
+      color: var(--text);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .task-slot.slot-active {
+      background: var(--primary-soft);
+      border-color: var(--primary-border);
+      color: var(--text);
+      font-weight: 600;
+    }
+
+    .task-slot.slot-shuf {
+      background: var(--shuffle-soft);
+      border-color: var(--shuffle-border);
+      color: var(--text);
+      font-weight: 600;
+    }
+
+    .task-slot.slot-done {
+      background: var(--broadcast-soft);
+      border-color: var(--broadcast-border);
+      color: var(--broadcast);
+      font-weight: 600;
+    }
+
+    .worker-io {
+      padding-top: 9px;
+      border-top: 1px solid var(--border);
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      font-size: 12px;
+    }
+
+    .io-row {
+      display: flex;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 6px;
+      color: var(--text-secondary);
+    }
+
+    .io-label {
+      font-weight: 600;
+      color: var(--text);
+      min-width: 44px;
+    }
+
+    .bucket-chip {
+      font-family: var(--font-mono);
+      font-size: 11px;
+      font-weight: 600;
+      padding: 1px 6px;
+      border-radius: 4px;
+    }
+    .b0 { background: var(--b0-bg); color: var(--b0-fg); }
+    .b1 { background: var(--b1-bg); color: var(--b1-fg); }
+    .b2 { background: var(--b2-bg); color: var(--b2-fg); }
+
+    /* Network Bus */
+    .net-bus {
+      border-radius: var(--radius-md);
+      border: 1.5px dashed var(--border-strong);
+      background: var(--surface);
+      padding: 10px 14px;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      font-family: var(--font-mono);
+      font-size: 12px;
+      transition: all 0.2s ease;
+    }
+
+    .net-bus.bus-shuffle {
+      border-style: solid;
+      border-color: var(--shuffle);
+      background: var(--shuffle-soft);
+      color: var(--shuffle);
+    }
+
+    .net-bus.bus-broadcast {
+      border-style: solid;
+      border-color: var(--broadcast);
+      background: var(--broadcast-soft);
+      color: var(--broadcast);
+    }
+
+    .net-bus-title {
+      font-weight: 700;
+    }
+
+    /* Storage Bar */
+    .storage-bar {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-lg);
+      padding: 13px 16px;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      box-shadow: var(--shadow-sm);
+      transition: opacity 0.22s ease, border-color 0.22s ease, box-shadow 0.22s ease;
+    }
+
+    .storage-bar.is-active {
+      border-color: var(--primary);
+      box-shadow: 0 0 0 2px var(--primary-soft), var(--shadow-md);
+    }
+
+    .storage-bar.is-dimmed {
+      opacity: 0.48;
+    }
+
+    .storage-files {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+    }
+
+    .kbd-hint {
+      text-align: right;
+      font-size: 11.5px;
+      color: var(--text-muted);
+    }
+
+    kbd {
+      font-family: var(--font-mono);
+      font-size: 11px;
+      padding: 1px 5px;
+      border-radius: 4px;
+      background: var(--surface);
+      border: 1px solid var(--border-strong);
+      color: var(--text-secondary);
+    }
+
+    @media (max-width: 960px) {
+      .control-grid { grid-template-columns: 1fr; }
+      .workers-grid { grid-template-columns: 1fr; }
+      .driver-mods { grid-template-columns: 1fr; }
+      .step-bar { grid-template-columns: repeat(7, 138px); }
     }
   </style>
 </head>
-<body class="bg-[var(--background)] text-[var(--foreground)] antialiased m-0 p-0">
-  <div class="max-w-6xl mx-auto p-4 sm:p-5 space-y-4">
+<body>
+  <main class="page">
     <!-- Header -->
-    <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-[var(--border)]">
-      <div>
-        <h1 class="text-base sm:text-lg font-bold text-[var(--foreground)]">Spark 全栈架构图：分布式集群 × Stage × RDD × Shuffle</h1>
-        <p class="text-xs text-[var(--muted-foreground)] mt-0.5 font-mono">
-          示例 SQL：orders(大表) JOIN users(大表) JOIN shops(小维表) → GROUP BY city, vip_level → LIMIT 20
-        </p>
+    <header class="header">
+      <div class="title-group">
+        <h1>Spark 全栈架构图：分布式集群 × Stage × RDD × Shuffle</h1>
+        <div class="sql-strip" aria-label="示例 SQL">
+          <span class="sql-kw">SELECT</span> city, vip_level, SUM(amt)
+          <span class="sql-kw">FROM</span> <span class="sql-tbl">orders</span>(大表)
+          <span class="sql-kw">JOIN</span> <span class="sql-tbl">users</span>(大表)
+          <span class="sql-kw">JOIN</span> <span class="sql-small">shops</span>(小维表)
+          <span class="sql-kw">GROUP BY</span> city, vip_level
+          <span class="sql-kw">HAVING</span> ...
+          <span class="sql-kw">ORDER BY</span> ...
+          <span class="sql-kw">LIMIT</span> 20
+        </div>
       </div>
-      <div class="flex items-center gap-1.5 shrink-0">
-        <button id="btn-prev" type="button" class="px-2.5 py-1.5 rounded-md border border-[var(--border)] bg-[var(--card)] text-xs font-medium hover:border-[var(--primary)] disabled:opacity-40 cursor-pointer disabled:cursor-not-allowed">← 上一步</button>
-        <button id="btn-next" type="button" class="px-2.5 py-1.5 rounded-md bg-[var(--primary)] text-[var(--primary-foreground)] text-xs font-medium cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed">下一步 →</button>
-      </div>
-    </div>
 
-    <!-- Step Selector Pills -->
-    <div id="step-bar" class="flex items-center gap-1.5 overflow-x-auto whitespace-nowrap pb-1 text-xs"></div>
+      <div class="toolbar">
+        <button id="btn-theme" type="button" class="btn" title="切换亮色/暗色主题">🌙 暗色</button>
+        <button id="btn-play" type="button" class="btn" title="自动播放步骤">▶ 自动演示</button>
+        <button id="btn-prev" type="button" class="btn">← 上一步</button>
+        <button id="btn-next" type="button" class="btn btn-primary">下一步 →</button>
+      </div>
+    </header>
+
+    <!-- Step Selector -->
+    <section class="stepper-wrap" aria-label="执行步骤导航">
+      <div id="step-bar" class="step-bar"></div>
+    </section>
 
     <!-- Live Explanation Banner -->
-    <div class="rounded-xl border border-[var(--border)] bg-[var(--card)] p-3.5 space-y-1.5">
-      <div class="flex flex-wrap items-center justify-between gap-2">
-        <div class="flex items-center gap-2 flex-wrap">
-          <span id="ex-badge" class="text-xs px-2 py-0.5 rounded font-medium"></span>
-          <span id="ex-title" class="text-sm font-bold text-[var(--foreground)]"></span>
+    <section id="explain-card" class="explain-card" aria-live="polite">
+      <div class="explain-top">
+        <div class="explain-title-row">
+          <span id="ex-badge" class="badge badge-primary"></span>
+          <span id="ex-title" class="explain-title"></span>
         </div>
-        <span id="ex-map" class="text-xs font-mono text-[var(--muted-foreground)]"></span>
+        <span id="ex-map" class="explain-map"></span>
       </div>
-      <p id="ex-desc" class="text-xs text-[var(--muted-foreground)] leading-relaxed"></p>
-    </div>
+      <p id="ex-desc" class="explain-desc"></p>
+    </section>
 
-    <!-- TIER 1: CONTROL PLANE (Client / Cluster Manager / Driver / Metastore) -->
-    <div class="space-y-2">
-      <div class="flex items-center justify-between text-xs">
-        <span class="font-semibold text-[var(--foreground)]">第一层：接入与控制平面（规划、元数据与调度大脑）</span>
-        <span class="text-[var(--muted-foreground)]">不处理海量明细数据</span>
+    <!-- TIER 1: CONTROL PLANE -->
+    <section class="tier" aria-label="第一层：接入与控制平面">
+      <div class="tier-head">
+        <div class="tier-title">
+          <span class="tier-tag">TIER 1</span>
+          <span>接入与控制平面（规划、元数据与调度大脑）</span>
+        </div>
+        <span class="tier-sub">只管计划与调度，不处理海量明细数据</span>
       </div>
-      <div class="grid grid-cols-1 md:grid-cols-12 gap-3 text-xs">
-        <!-- Client & CM -->
-        <div class="md:col-span-3 grid grid-cols-2 md:grid-cols-1 gap-2.5">
-          <div id="c-client" class="rounded-xl border border-[var(--border)] bg-[var(--card)] p-3 transition-all">
-            <div class="font-semibold text-[var(--foreground)]">Client / Kyuubi 网关</div>
-            <div class="text-[var(--muted-foreground)] mt-0.5">JDBC / BI 提交 SQL，流式接结果</div>
+
+      <div class="control-grid">
+        <div class="stack-col">
+          <div id="c-client" class="panel">
+            <div class="panel-head">
+              <span class="panel-title">Client / Kyuubi 网关</span>
+              <span class="panel-meta">JDBC / BI</span>
+            </div>
+            <p class="panel-desc">接收 SQL 请求，最终流式返回 Top-20 查询结果。</p>
           </div>
-          <div id="c-cm" class="rounded-xl border border-[var(--border)] bg-[var(--card)] p-3 transition-all">
-            <div class="font-semibold text-[var(--foreground)]">Cluster Manager</div>
-            <div class="text-[var(--muted-foreground)] mt-0.5">YARN / K8s 分配容器拉起节点</div>
+
+          <div id="c-cm" class="panel">
+            <div class="panel-head">
+              <span class="panel-title">Cluster Manager</span>
+              <span class="panel-meta">YARN / K8s</span>
+            </div>
+            <p class="panel-desc">负责资源分配，为应用拉起 Driver 与 Executor 容器。</p>
           </div>
         </div>
 
-        <!-- Driver -->
-        <div id="c-driver" class="md:col-span-6 rounded-xl border border-[var(--border)] bg-[var(--card)] p-3 space-y-2 transition-all">
-          <div class="flex items-center justify-between">
-            <span class="font-semibold text-[var(--foreground)]">Driver 节点（SparkSession 大脑）</span>
-            <span class="font-mono text-[var(--muted-foreground)]">规划 · 切Stage · 派Task</span>
+        <div id="c-driver" class="panel">
+          <div class="panel-head">
+            <span class="panel-title">Driver 节点（SparkSession 大脑）</span>
+            <span class="panel-meta">规划 · 切 Stage · 派 Task</span>
           </div>
-          <div class="grid grid-cols-1 sm:grid-cols-3 gap-2 font-mono">
-            <div id="d-cat" class="rounded-lg border border-[var(--border)] bg-[var(--content)] p-2 transition-all">
-              <div class="font-semibold text-[var(--foreground)]">1. Catalyst</div>
-              <div class="text-[var(--muted-foreground)] mt-0.5">逻辑优化→物理计划</div>
+          <p class="panel-desc">串联优化器与调度器，将 SQL 编译为可执行 DAG 并监控各 Executor 进度。</p>
+          <div class="driver-mods">
+            <div id="d-cat" class="mod-box">
+              <div class="mod-name">1. Catalyst</div>
+              <div class="mod-desc">谓词下推、CBO 选 Join 策略 → 物理计划</div>
             </div>
-            <div id="d-dag" class="rounded-lg border border-[var(--border)] bg-[var(--content)] p-2 transition-all">
-              <div class="font-semibold text-[var(--foreground)]">2. DAGScheduler</div>
-              <div class="text-[var(--muted-foreground)] mt-0.5">RDD按Shuffle切Stage</div>
+            <div id="d-dag" class="mod-box">
+              <div class="mod-name">2. DAGScheduler</div>
+              <div class="mod-desc">遇宽依赖（Shuffle）切分 Stage</div>
             </div>
-            <div id="d-tsk" class="rounded-lg border border-[var(--border)] bg-[var(--content)] p-2 transition-all">
-              <div class="font-semibold text-[var(--foreground)]">3. TaskScheduler</div>
-              <div class="text-[var(--muted-foreground)] mt-0.5">分发Task + AQE调优</div>
+            <div id="d-tsk" class="mod-box">
+              <div class="mod-name">3. TaskScheduler</div>
+              <div class="mod-desc">按数据本地性派发 Task + AQE 调优</div>
             </div>
           </div>
         </div>
 
-        <!-- Metastore -->
-        <div id="c-meta" class="md:col-span-3 rounded-xl border border-[var(--border)] bg-[var(--card)] p-3 flex flex-col justify-between transition-all">
+        <div id="c-meta" class="panel" style="display:flex;flex-direction:column;justify-content:space-between;">
           <div>
-            <div class="font-semibold text-[var(--foreground)]">Catalog / Hive Metastore</div>
-            <div class="text-[var(--muted-foreground)] mt-1 leading-relaxed">提供表结构、分区目录、文件大小统计信息（CBO 选广播小表的依据）。</div>
+            <div class="panel-head">
+              <span class="panel-title">Catalog / Hive Metastore</span>
+              <span class="panel-meta">Metadata</span>
+            </div>
+            <p class="panel-desc">提供 Schema、分区目录及表统计大小（CBO 判断小表走 Broadcast 的关键依据）。</p>
           </div>
-          <div class="font-mono text-[var(--muted-foreground)] mt-2 pt-1.5 border-t border-[var(--card-border)]">orders / users / shops</div>
+          <div class="meta-tables">
+            <span class="chip">orders (大表)</span>
+            <span class="chip">users (大表)</span>
+            <span class="chip chip-bc">shops (小表)</span>
+          </div>
         </div>
       </div>
-    </div>
+    </section>
 
-    <!-- TIER 2: LOGICAL DAG (Stages -> RDDs -> Shuffle / Broadcast) -->
-    <div class="space-y-2">
-      <div class="flex flex-wrap items-center justify-between gap-2 text-xs">
-        <span class="font-semibold text-[var(--foreground)]">第二层：逻辑执行蓝图（DAG：Stage × RDD × Shuffle × Broadcast）</span>
-        <span class="text-[var(--muted-foreground)]">由 Driver 规划生成，映射到下方物理集群并行执行</span>
+    <!-- TIER 2: LOGICAL DAG -->
+    <section class="tier" aria-label="第二层：逻辑执行蓝图">
+      <div class="tier-head">
+        <div class="tier-title">
+          <span class="tier-tag">TIER 2</span>
+          <span>逻辑执行蓝图（DAG：Stage × RDD × Shuffle × Broadcast）</span>
+        </div>
+        <span class="tier-sub">点击任意 Stage 卡片可直接跳转到对应执行步骤</span>
       </div>
-      <div class="rounded-xl border border-[var(--border)] bg-[var(--card)] p-3 overflow-x-auto">
-        <svg viewBox="0 0 820 198" class="w-full min-w-[680px] h-auto block" aria-label="Spark 逻辑执行 DAG 图">
-          <!-- Connections -->
-          <path id="e-s0-s3" d="M 218 38 C 258 38, 258 76, 294 76" fill="none" stroke="var(--warning)" stroke-width="2"/>
-          <path id="e-s1-s3" d="M 218 99 C 254 99, 258 96, 294 96" fill="none" stroke="var(--warning)" stroke-width="2"/>
-          <path id="e-s2-s3" d="M 218 160 C 260 160, 260 132, 294 132" fill="none" stroke="var(--success)" stroke-width="2" stroke-dasharray="5 3"/>
-          <line id="e-s3-s4" x1="538" y1="99" x2="606" y2="99" stroke="var(--warning)" stroke-width="2"/>
 
-          <!-- Labels on edges -->
-          <rect x="226" y="54" width="58" height="19" rx="4" fill="var(--card)" stroke="var(--warning)"/>
-          <text x="255" y="67" text-anchor="middle" font-size="12" font-weight="600" fill="var(--warning)">Shuffle</text>
-          <rect x="224" y="148" width="62" height="19" rx="4" fill="var(--card)" stroke="var(--success)"/>
-          <text x="255" y="161" text-anchor="middle" font-size="12" font-weight="600" fill="var(--success)">广播小表</text>
-          <rect x="544" y="75" width="56" height="19" rx="4" fill="var(--card)" stroke="var(--warning)"/>
-          <text x="572" y="88" text-anchor="middle" font-size="12" font-weight="600" fill="var(--warning)">Shuffle</text>
+      <div class="dag-card">
+        <svg viewBox="0 0 920 226" class="dag-svg" role="img" aria-label="Spark 逻辑执行 DAG 图">
+          <defs>
+            <marker id="arrow-shuffle" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+              <path d="M 0 1.5 L 9 5 L 0 8.5 z" fill="var(--shuffle)" />
+            </marker>
+            <marker id="arrow-bc" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+              <path d="M 0 1.5 L 9 5 L 0 8.5 z" fill="var(--broadcast)" />
+            </marker>
+          </defs>
+
+          <!-- Edges -->
+          <path id="e-s0-s3" class="edge-path edge-shuffle" d="M 244 40 C 292 40, 290 80, 332 80" marker-end="url(#arrow-shuffle)" />
+          <path id="e-s1-s3" class="edge-path edge-shuffle" d="M 244 113 C 288 113, 292 104, 332 104" marker-end="url(#arrow-shuffle)" />
+          <path id="e-s2-s3" class="edge-path edge-broadcast" d="M 244 186 C 294 186, 294 146, 332 146" marker-end="url(#arrow-bc)" />
+          <line id="e-s3-s4" class="edge-path edge-shuffle" x1="604" y1="113" x2="676" y2="113" marker-end="url(#arrow-shuffle)" />
+
+          <!-- Edge Pills -->
+          <g>
+            <rect x="255" y="54" width="66" height="22" rx="11" fill="var(--surface)" stroke="var(--shuffle)" stroke-width="1.2" />
+            <text x="288" y="69" text-anchor="middle" font-size="11.5" font-weight="700" fill="var(--shuffle)">Shuffle 1</text>
+          </g>
+          <g>
+            <rect x="252" y="168" width="72" height="22" rx="11" fill="var(--surface)" stroke="var(--broadcast)" stroke-width="1.2" />
+            <text x="288" y="183" text-anchor="middle" font-size="11.5" font-weight="700" fill="var(--broadcast)">广播小表</text>
+          </g>
+          <g>
+            <rect x="608" y="84" width="66" height="22" rx="11" fill="var(--surface)" stroke="var(--shuffle)" stroke-width="1.2" />
+            <text x="641" y="99" text-anchor="middle" font-size="11.5" font-weight="700" fill="var(--shuffle)">Shuffle 2</text>
+          </g>
 
           <!-- Stage 0 -->
-          <g id="dag-s0">
-            <rect x="10" y="10" width="208" height="54" rx="6" fill="var(--content)" stroke="var(--border)" stroke-width="1.5"/>
-            <text x="20" y="28" font-size="12" font-weight="700" fill="var(--primary)">Stage 0 · orders 大表</text>
-            <text x="20" y="47" font-size="12" font-family="monospace" fill="var(--foreground)">RDD: Scan→Filter→写桶(uid)</text>
+          <g id="dag-s0" class="dag-stage" data-jump="3">
+            <rect class="stage-rect" x="10" y="10" width="234" height="60" rx="9" />
+            <text x="22" y="32" font-size="12.5" font-weight="700" fill="var(--primary)">Stage 0 · orders 大表</text>
+            <text x="22" y="53" font-size="11.5" font-family="ui-monospace, Menlo, monospace" fill="var(--text-secondary)">Scan → Filter → 写桶(user_id)</text>
           </g>
+
           <!-- Stage 1 -->
-          <g id="dag-s1">
-            <rect x="10" y="72" width="208" height="54" rx="6" fill="var(--content)" stroke="var(--border)" stroke-width="1.5"/>
-            <text x="20" y="90" font-size="12" font-weight="700" fill="var(--primary)">Stage 1 · users 大表</text>
-            <text x="20" y="109" font-size="12" font-family="monospace" fill="var(--foreground)">RDD: Scan→Filter→写桶(uid)</text>
+          <g id="dag-s1" class="dag-stage" data-jump="3">
+            <rect class="stage-rect" x="10" y="83" width="234" height="60" rx="9" />
+            <text x="22" y="105" font-size="12.5" font-weight="700" fill="var(--primary)">Stage 1 · users 大表</text>
+            <text x="22" y="126" font-size="11.5" font-family="ui-monospace, Menlo, monospace" fill="var(--text-secondary)">Scan → Filter → 写桶(user_id)</text>
           </g>
+
           <!-- Stage 2 -->
-          <g id="dag-s2">
-            <rect x="10" y="134" width="208" height="54" rx="6" fill="var(--content)" stroke="var(--border)" stroke-width="1.5"/>
-            <text x="20" y="152" font-size="12" font-weight="700" fill="var(--success)">Stage 2 · shops 小表</text>
-            <text x="20" y="171" font-size="12" font-family="monospace" fill="var(--foreground)">RDD: Scan→Filter→Broadcast</text>
+          <g id="dag-s2" class="dag-stage stage-bc" data-jump="3">
+            <rect class="stage-rect" x="10" y="156" width="234" height="60" rx="9" />
+            <text x="22" y="178" font-size="12.5" font-weight="700" fill="var(--broadcast)">Stage 2 · shops 小维表</text>
+            <text x="22" y="199" font-size="11.5" font-family="ui-monospace, Menlo, monospace" fill="var(--text-secondary)">Scan → Filter → Broadcast</text>
           </g>
+
           <!-- Stage 3 -->
-          <g id="dag-s3">
-            <rect x="294" y="24" width="244" height="150" rx="7" fill="var(--content)" stroke="var(--border)" stroke-width="1.5"/>
-            <text x="306" y="44" font-size="12" font-weight="700" fill="var(--primary)">Stage 3 · 双 JOIN + 局部聚合</text>
-            <text x="306" y="68" font-size="12" font-family="monospace" fill="var(--foreground)">RDD1: ShuffleRead (o &amp; u)</text>
-            <text x="306" y="92" font-size="12" font-family="monospace" fill="var(--foreground)">RDD2: SortMergeJoin (o ⋈ u)</text>
-            <text x="306" y="116" font-size="12" font-family="monospace" fill="var(--success)">RDD3: BroadcastJoin (⋈ s)</text>
-            <text x="306" y="140" font-size="12" font-family="monospace" fill="var(--foreground)">RDD4: 局部聚 → 写桶(city,vip)</text>
-            <text x="306" y="162" font-size="12" fill="var(--muted-foreground)">（同 Stage 内 4 个 RDD 内存流水线）</text>
+          <g id="dag-s3" class="dag-stage" data-jump="5">
+            <rect class="stage-rect" x="336" y="24" width="268" height="178" rx="10" />
+            <text x="350" y="48" font-size="13" font-weight="700" fill="var(--primary)">Stage 3 · 双 JOIN + 局部预聚合</text>
+            <line x1="350" y1="58" x2="590" y2="58" stroke="var(--border)" stroke-width="1" />
+            <text x="350" y="82" font-size="12" font-family="ui-monospace, Menlo, monospace" fill="var(--text)">RDD1: ShuffleRead (o &amp; u)</text>
+            <text x="350" y="108" font-size="12" font-family="ui-monospace, Menlo, monospace" fill="var(--text)">RDD2: SortMergeJoin (o ⋈ u)</text>
+            <text x="350" y="134" font-size="12" font-family="ui-monospace, Menlo, monospace" font-weight="600" fill="var(--broadcast)">RDD3: BroadcastJoin (⋈ s)</text>
+            <text x="350" y="160" font-size="12" font-family="ui-monospace, Menlo, monospace" fill="var(--text)">RDD4: 局部聚 → 写桶(city,vip)</text>
+            <text x="350" y="186" font-size="11.5" fill="var(--text-muted)">同 Stage 内 4 个 RDD 纯内存流水线</text>
           </g>
+
           <!-- Stage 4 -->
-          <g id="dag-s4">
-            <rect x="606" y="24" width="204" height="150" rx="7" fill="var(--content)" stroke="var(--border)" stroke-width="1.5"/>
-            <text x="618" y="44" font-size="12" font-weight="700" fill="var(--success)">Stage 4 · 汇总 + Top 20</text>
-            <text x="618" y="72" font-size="12" font-family="monospace" fill="var(--foreground)">RDD5: ShuffleRead</text>
-            <text x="618" y="98" font-size="12" font-family="monospace" fill="var(--foreground)">RDD6: 全局聚合 + HAVING</text>
-            <text x="618" y="124" font-size="12" font-family="monospace" fill="var(--foreground)">RDD7: Top-20 堆排序</text>
-            <text x="618" y="156" font-size="12" fill="var(--muted-foreground)">→ 返回 Driver → Client</text>
+          <g id="dag-s4" class="dag-stage stage-bc" data-jump="6">
+            <rect class="stage-rect" x="680" y="24" width="230" height="178" rx="10" />
+            <text x="694" y="48" font-size="13" font-weight="700" fill="var(--broadcast)">Stage 4 · 汇总 + Top 20</text>
+            <line x1="694" y1="58" x2="896" y2="58" stroke="var(--border)" stroke-width="1" />
+            <text x="694" y="86" font-size="12" font-family="ui-monospace, Menlo, monospace" fill="var(--text)">RDD5: ShuffleRead</text>
+            <text x="694" y="114" font-size="12" font-family="ui-monospace, Menlo, monospace" fill="var(--text)">RDD6: 全局聚合 + HAVING</text>
+            <text x="694" y="142" font-size="12" font-family="ui-monospace, Menlo, monospace" fill="var(--text)">RDD7: Top-20 小顶堆</text>
+            <text x="694" y="186" font-size="11.5" fill="var(--text-muted)">归并 20 行 → Driver → Client</text>
           </g>
         </svg>
+
+        <div class="dag-legend">
+          <div class="legend-items">
+            <span class="legend-item"><span class="legend-dot"></span>宽依赖切分出 5 个 Stage</span>
+            <span class="legend-item"><span class="legend-line"></span>Shuffle 落盘 + 跨节点网络拉取</span>
+            <span class="legend-item"><span class="legend-line bc"></span>小表广播（零 Shuffle）</span>
+          </div>
+          <span>窄依赖算子自动合并进同一 Stage 流水线</span>
+        </div>
       </div>
-    </div>
+    </section>
 
-    <!-- TIER 3: PHYSICAL DISTRIBUTED CLUSTER (Worker Nodes + Shuffle Network + HDFS/S3) -->
-    <div class="space-y-2">
-      <div class="flex flex-wrap items-center justify-between gap-2 text-xs">
-        <span class="font-semibold text-[var(--foreground)]">第三层：物理分布式集群（多台 Worker 节点并发执行 + 本地 Shuffle 盘 + 底层存储）</span>
-        <span id="cluster-status" class="font-mono text-[var(--muted-foreground)]"></span>
+    <!-- TIER 3: PHYSICAL CLUSTER -->
+    <section class="tier" aria-label="第三层：物理分布式集群">
+      <div class="tier-head">
+        <div class="tier-title">
+          <span class="tier-tag">TIER 3</span>
+          <span>物理分布式集群（Worker / Executor 并发计算 + Shuffle 盘 + 底层存储）</span>
+        </div>
+        <span id="cluster-status" class="tier-sub" style="font-family:var(--font-mono);"></span>
       </div>
 
-      <!-- 3 Worker Nodes -->
-      <div id="workers-grid" class="grid grid-cols-1 md:grid-cols-3 gap-3 text-xs"></div>
+      <div id="workers-grid" class="workers-grid"></div>
 
-      <!-- Cross-Node Shuffle Network Bus -->
-      <div id="shuf-bus" class="rounded-lg border border-dashed border-[var(--border)] bg-[var(--card)] px-3 py-2 text-xs font-mono flex flex-wrap items-center justify-between gap-2 transition-all">
-        <span id="shuf-bus-title" class="font-semibold text-[var(--muted-foreground)]">⇄ 集群内部高速网络（Shuffle Fetch &amp; Broadcast 通道）</span>
-        <span id="shuf-bus-detail" class="text-[var(--muted-foreground)]"></span>
+      <div id="shuf-bus" class="net-bus">
+        <span id="shuf-bus-title" class="net-bus-title">⇄ 集群内部高速网络（Shuffle Fetch &amp; Broadcast 通道）</span>
+        <span id="shuf-bus-detail"></span>
       </div>
 
-      <!-- Shared Distributed Storage -->
-      <div id="c-storage" class="rounded-xl border border-[var(--border)] bg-[var(--card)] p-3 flex flex-wrap items-center justify-between gap-2 text-xs transition-all">
+      <div id="c-storage" class="storage-bar">
         <div>
-          <span class="font-semibold text-[var(--foreground)]">分布式底层存储（HDFS / S3 / OSS）</span>
-          <span class="text-[var(--muted-foreground)] ml-2">存算分离：所有 Executor 并行直读 Parquet/ORC 分片文件</span>
+          <strong style="font-size:13.5px;">分布式底层存储（HDFS / S3 / OSS）</strong>
+          <span style="color:var(--text-secondary);font-size:12.5px;margin-left:8px;">存算分离：所有 Executor 并行直读 Parquet / ORC 分片</span>
         </div>
-        <div class="flex items-center gap-1.5 font-mono flex-wrap">
-          <span class="px-2 py-0.5 rounded border border-[var(--border)] bg-[var(--content)]">orders/*.parquet</span>
-          <span class="px-2 py-0.5 rounded border border-[var(--border)] bg-[var(--content)]">users/*.parquet</span>
-          <span class="px-2 py-0.5 rounded border border-[var(--border)] bg-[var(--content)]">shops/*.parquet</span>
+        <div class="storage-files">
+          <span class="chip">orders/*.parquet</span>
+          <span class="chip">users/*.parquet</span>
+          <span class="chip chip-bc">shops/*.parquet</span>
         </div>
       </div>
+    </section>
+
+    <div class="kbd-hint">
+      提示：可使用键盘 <kbd>←</kbd> <kbd>→</kbd> 切换步骤，或点击 DAG 中的 Stage 卡片快速跳转
     </div>
-  </div>
+  </main>
 
   <script>
     const steps = [
       {
-        tab: '0. 全景总览',
+        num: 'STEP 0',
+        label: '全景总览',
         badge: '全栈视角',
-        badgeCls: 'pill-primary',
+        tone: 'primary',
         title: '控制平面（Driver）+ 逻辑蓝图（DAG）+ 物理集群（Executors）三层协同',
         map: 'Driver 负责规划与调度 · 多台 Executor 负责分布式计算',
-        desc: '点击上方步骤 1 → 6，可以逐帧观察一条 3 表 JOIN 复杂 SQL 如何从客户端提交、在 Driver 里规划切 Stage，再映射到 3 台物理机器上并发执行、落盘 Shuffle、跨节点拉取并汇总返回。',
+        desc: '点击上方步骤 1 → 6（或按键盘 ← / →），逐帧观察一条 3 表 JOIN 复杂 SQL 如何从客户端提交、在 Driver 里规划切 Stage，再映射到 3 台物理机器上并发执行、落盘 Shuffle、跨节点拉取并汇总返回。',
         ctrl: ['c-client', 'c-cm', 'c-driver', 'c-meta'],
         dMods: ['d-cat', 'd-dag', 'd-tsk'],
         dags: ['dag-s0', 'dag-s1', 'dag-s2', 'dag-s3', 'dag-s4'],
+        edges: [],
         storage: true,
         busActive: false,
         busText: '待命：用于 Shuffle 跨节点拉桶与 Broadcast 广播',
         clusterStatus: '3 台 Worker 节点（每台运行 Executor，多核并发）',
+        workerState: 'idle',
         workers: [
-          { name: 'Worker 1 · Executor 1', tasks: ['Task 槽位空闲', 'Task 槽位空闲'], mem: 'Execution 内存 / 广播缓存', disk: '本地盘：存放 Shuffle 临时桶' },
-          { name: 'Worker 2 · Executor 2', tasks: ['Task 槽位空闲', 'Task 槽位空闲'], mem: 'Execution 内存 / 广播缓存', disk: '本地盘：存放 Shuffle 临时桶' },
-          { name: 'Worker 3 · Executor 3', tasks: ['Task 槽位空闲', 'Task 槽位空闲'], mem: 'Execution 内存 / 广播缓存', disk: '本地盘：存放 Shuffle 临时桶' }
+          { name: 'Worker 1 · Executor 1', status: '待命', tasks: ['Task 槽位空闲', 'Task 槽位空闲'], mem: 'Execution 内存 / 广播缓存区', bcCached: false, disk: '本地盘：存放 Shuffle 临时桶', buckets: [] },
+          { name: 'Worker 2 · Executor 2', status: '待命', tasks: ['Task 槽位空闲', 'Task 槽位空闲'], mem: 'Execution 内存 / 广播缓存区', bcCached: false, disk: '本地盘：存放 Shuffle 临时桶', buckets: [] },
+          { name: 'Worker 3 · Executor 3', status: '待命', tasks: ['Task 槽位空闲', 'Task 槽位空闲'], mem: 'Execution 内存 / 广播缓存区', bcCached: false, disk: '本地盘：存放 Shuffle 临时桶', buckets: [] }
         ]
       },
       {
-        tab: '1. 提交与规划',
+        num: 'STEP 1',
+        label: '提交与规划',
         badge: '控制平面',
-        badgeCls: 'pill-primary',
-        title: '步骤 1：Client/Kyuubi 提交 SQL → Catalyst 查元数据做查询规划',
+        tone: 'primary',
+        title: 'Client/Kyuubi 提交 SQL → Catalyst 查元数据完成查询规划',
         map: 'Client → Driver (Catalyst) ⇄ Metastore',
-        desc: 'SQL 进入 Driver。Catalyst 查 Metastore 拿到表结构和大小后：把 WHERE 过滤条件分别下推到 3 张表，识别出 shops 很小决定走 BroadcastHashJoin，orders 与 users 走 SortMergeJoin。',
+        desc: 'SQL 进入 Driver。Catalyst 查询 Metastore 获取表结构与大小统计后：将 WHERE 过滤条件分别下推到 3 张表，识别出 shops 体积很小决定走 BroadcastHashJoin，而 orders 与 users 两张大表走 SortMergeJoin。',
         ctrl: ['c-client', 'c-driver', 'c-meta'],
         dMods: ['d-cat'],
         dags: [],
+        edges: [],
         storage: false,
         busActive: false,
-        busText: '尚未开始数据传输',
-        clusterStatus: 'Executor 尚未收到 Task（Driver 正在规划）',
+        busText: '尚未开始数据传输（仅元数据交互）',
+        clusterStatus: 'Executor 尚未收到 Task（Driver 正在生成物理计划）',
+        workerState: 'idle',
         workers: [
-          { name: 'Worker 1 · Executor 1', tasks: ['等待 Driver 派发'], mem: '空闲', disk: '空闲' },
-          { name: 'Worker 2 · Executor 2', tasks: ['等待 Driver 派发'], mem: '空闲', disk: '空闲' },
-          { name: 'Worker 3 · Executor 3', tasks: ['等待 Driver 派发'], mem: '空闲', disk: '空闲' }
+          { name: 'Worker 1 · Executor 1', status: '等待中', tasks: ['等待 Driver 派发 Task'], mem: '空闲', bcCached: false, disk: '空闲', buckets: [] },
+          { name: 'Worker 2 · Executor 2', status: '等待中', tasks: ['等待 Driver 派发 Task'], mem: '空闲', bcCached: false, disk: '空闲', buckets: [] },
+          { name: 'Worker 3 · Executor 3', status: '等待中', tasks: ['等待 Driver 派发 Task'], mem: '空闲', bcCached: false, disk: '空闲', buckets: [] }
         ]
       },
       {
-        tab: '2. 切 Stage 派发',
+        num: 'STEP 2',
+        label: '切 Stage 派发',
         badge: '调度切分',
-        badgeCls: 'pill-primary',
-        title: '步骤 2：DAGScheduler 按 Shuffle 切出 5 个 Stage，TaskScheduler 派发首批 Task',
+        tone: 'primary',
+        title: 'DAGScheduler 按 Shuffle 切出 5 个 Stage，TaskScheduler 派发首批 Task',
         map: 'Driver (DAGScheduler → TaskScheduler) → 3 台 Executor',
-        desc: '物理计划转为 RDD DAG，遇到 2 处 Shuffle 切分出 Stage 0~4。由于 Stage 0、1、2 互不依赖，TaskScheduler 立即把这 3 个 Stage 的 Task 同时分发给 3 台 Worker 节点并发启动！',
+        desc: '物理计划转为 RDD DAG，遇到 2 处宽依赖（Shuffle）切分出 Stage 0~4。由于 Stage 0、1、2 互不依赖，TaskScheduler 立即把这 3 个 Stage 的 Task 同时分发给 3 台 Worker 节点并发启动。',
         ctrl: ['c-driver', 'c-cm'],
         dMods: ['d-dag', 'd-tsk'],
         dags: ['dag-s0', 'dag-s1', 'dag-s2'],
+        edges: [],
         storage: false,
         busActive: false,
-        busText: 'Driver 下发序列化后的 Task 代码到各 Executor',
+        busText: 'Driver 下发序列化后的 Task 闭包到各 Executor',
         clusterStatus: '3 台 Worker 收到 Stage 0 / 1 / 2 的并发 Task',
+        workerState: 'running',
         workers: [
-          { name: 'Worker 1 · Executor 1', tasks: ['准备: S0-Task0', '准备: S1-Task0'], mem: '分配 Task 执行内存', disk: '准备 Shuffle 写目录' },
-          { name: 'Worker 2 · Executor 2', tasks: ['准备: S0-Task1', '准备: S1-Task1'], mem: '分配 Task 执行内存', disk: '准备 Shuffle 写目录' },
-          { name: 'Worker 3 · Executor 3', tasks: ['准备: S0-Task2', '准备: S2-Task0'], mem: '分配 Task 执行内存', disk: '准备 Shuffle 写目录' }
+          { name: 'Worker 1 · Executor 1', status: '就绪', tasks: ['准备: S0-Task0 (orders)', '准备: S1-Task0 (users)'], mem: '分配 Task 执行内存', bcCached: false, disk: '初始化 Shuffle 写目录', buckets: [] },
+          { name: 'Worker 2 · Executor 2', status: '就绪', tasks: ['准备: S0-Task1 (orders)', '准备: S1-Task1 (users)'], mem: '分配 Task 执行内存', bcCached: false, disk: '初始化 Shuffle 写目录', buckets: [] },
+          { name: 'Worker 3 · Executor 3', status: '就绪', tasks: ['准备: S0-Task2 (orders)', '准备: S2-Task0 (shops)'], mem: '分配 Task 执行内存', bcCached: false, disk: '初始化 Shuffle 写目录', buckets: [] }
         ]
       },
       {
-        tab: '3. 并行读 & 写桶',
+        num: 'STEP 3',
+        label: '并行读 & 写桶',
         badge: 'Stage 0/1/2 并行',
-        badgeCls: 'pill-ok',
-        title: '步骤 3：3 台节点直读 HDFS/S3，过滤后按 hash(user_id) 写入本地 Shuffle 桶',
+        tone: 'broadcast',
+        title: '3 台节点直读 HDFS/S3，过滤后按 hash(user_id) 写入本地 Shuffle 桶',
         map: 'HDFS/S3 → Executors → 本地磁盘 (Shuffle Write) + 广播小表',
-        desc: '3 台机器并发读取 orders、users、shops 的 Parquet 分片，在内存流水线里做完过滤：orders 和 users 按 hash(user_id)%3 各自写成 3 个本地桶文件；shops 小表收齐后由 Driver 广播到所有节点内存。',
+        desc: '3 台机器并发读取 orders、users、shops 的 Parquet 分片，在内存流水线里做完过滤：orders 和 users 按 hash(user_id) % 3 各自写成 3 个本地桶文件；shops 小表收齐后由 Driver 广播进所有节点内存。',
         ctrl: ['c-driver'],
         dMods: [],
         dags: ['dag-s0', 'dag-s1', 'dag-s2'],
+        edges: ['e-s2-s3'],
         storage: true,
         busActive: 'bc',
-        busText: '📡 Driver 将过滤后的 shops 小表（完整副本）广播进 3 台节点内存！',
-        clusterStatus: 'Stage 0/1/2 并发执行中（每台机器本地都产出 桶0/桶1/桶2）',
+        busText: '📡 Driver 将过滤后的 shops 小表（完整副本）广播进 3 台节点内存',
+        clusterStatus: 'Stage 0/1/2 并发执行中（每台机器本地产出 桶0 / 桶1 / 桶2）',
+        workerState: 'running',
         workers: [
-          { name: 'Worker 1 · Executor 1', tasks: ['▶ S0-T0 (orders P0)', '▶ S1-T0 (users P0)'], mem: '✓ 已缓存广播表 shops', disk: '写入: o桶[0,1,2] + u桶[0,1,2]' },
-          { name: 'Worker 2 · Executor 2', tasks: ['▶ S0-T1 (orders P1)', '▶ S1-T1 (users P1)'], mem: '✓ 已缓存广播表 shops', disk: '写入: o桶[0,1,2] + u桶[0,1,2]' },
-          { name: 'Worker 3 · Executor 3', tasks: ['▶ S0-T2 (orders P2)', '▶ S2-T0 (shops 读完)'], mem: '✓ 已缓存广播表 shops', disk: '写入: o桶[0,1,2]' }
+          { name: 'Worker 1 · Executor 1', status: '运行中', tasks: ['▶ S0-T0 (orders P0)', '▶ S1-T0 (users P0)'], mem: '已缓存广播表 shops', bcCached: true, disk: '写出 o + u 本地桶：', buckets: ['b0:桶0', 'b1:桶1', 'b2:桶2'] },
+          { name: 'Worker 2 · Executor 2', status: '运行中', tasks: ['▶ S0-T1 (orders P1)', '▶ S1-T1 (users P1)'], mem: '已缓存广播表 shops', bcCached: true, disk: '写出 o + u 本地桶：', buckets: ['b0:桶0', 'b1:桶1', 'b2:桶2'] },
+          { name: 'Worker 3 · Executor 3', status: '运行中', tasks: ['▶ S0-T2 (orders P2)', '▶ S2-T0 (shops 读完)'], mem: '已缓存广播表 shops', bcCached: true, disk: '写出 o 本地桶：', buckets: ['b0:桶0', 'b1:桶1', 'b2:桶2'] }
         ]
       },
       {
-        tab: '4. Shuffle 跨节点拉取',
+        num: 'STEP 4',
+        label: 'Shuffle 拉桶',
         badge: 'Shuffle 边界',
-        badgeCls: 'pill-warn',
-        title: '步骤 4：Stage 3 启动！每台机器跨网络拉取「同一编号的桶」',
+        tone: 'shuffle',
+        title: 'Stage 3 启动：每台机器跨网络拉取「同一编号的桶」',
         map: 'Worker 1/2/3 本地盘 ══ Shuffle Fetch ══▶ Stage 3 各 Task',
-        desc: 'Stage 0/1/2 全部完成后，Stage 3 拆成 3 个并行 Task 分到 3 台机器：Worker 1 专门拉所有节点的「0 号桶」，Worker 2 拉所有「1 号桶」，Worker 3 拉所有「2 号桶」——相同 user_id 的订单和用户精准凑齐！',
+        desc: 'Stage 0/1/2 全部完成后，Stage 3 拆成 3 个并行 Task 分到 3 台机器：Worker 1 专门拉所有节点的「0 号桶」，Worker 2 拉所有「1 号桶」，Worker 3 拉所有「2 号桶」——相同 user_id 的订单和用户精准汇聚到同一台节点。',
         ctrl: ['c-driver'],
         dMods: ['d-tsk'],
         dags: ['dag-s3'],
+        edges: ['e-s0-s3', 'e-s1-s3'],
         storage: false,
         busActive: 'shuf',
-        busText: '⇄ 跨节点 Shuffle Fetch：所有节点 0号桶→W1 ｜ 1号桶→W2 ｜ 2号桶→W3',
-        clusterStatus: 'Shuffle 正在跨节点传输相同 user_id 的订单与用户数据',
+        busText: '⇄ 跨节点 Shuffle Fetch：全部 桶0 → W1 ｜ 全部 桶1 → W2 ｜ 全部 桶2 → W3',
+        clusterStatus: 'Shuffle 1 正在跨节点传输相同 user_id 的订单与用户数据',
+        workerState: 'shuffling',
         workers: [
-          { name: 'Worker 1 · Executor 1', tasks: ['▶ S3-T0 拉取所有 0号桶'], mem: '✓ shops 广播表常驻', disk: '供出 1/2号桶 · 拉齐 o0+u0' },
-          { name: 'Worker 2 · Executor 2', tasks: ['▶ S3-T1 拉取所有 1号桶'], mem: '✓ shops 广播表常驻', disk: '供出 0/2号桶 · 拉齐 o1+u1' },
-          { name: 'Worker 3 · Executor 3', tasks: ['▶ S3-T2 拉取所有 2号桶'], mem: '✓ shops 广播表常驻', disk: '供出 0/1号桶 · 拉齐 o2+u2' }
+          { name: 'Worker 1 · Executor 1', status: '拉取 桶0', tasks: ['▶ S3-T0 跨节点拉齐全部 0号桶'], mem: 'shops 广播表常驻', bcCached: true, disk: '汇总 o0 + u0：', buckets: ['b0:全网桶0'] },
+          { name: 'Worker 2 · Executor 2', status: '拉取 桶1', tasks: ['▶ S3-T1 跨节点拉齐全部 1号桶'], mem: 'shops 广播表常驻', bcCached: true, disk: '汇总 o1 + u1：', buckets: ['b1:全网桶1'] },
+          { name: 'Worker 3 · Executor 3', status: '拉取 桶2', tasks: ['▶ S3-T2 跨节点拉齐全部 2号桶'], mem: 'shops 广播表常驻', bcCached: true, disk: '汇总 o2 + u2：', buckets: ['b2:全网桶2'] }
         ]
       },
       {
-        tab: '5. 双 JOIN + 局部聚',
+        num: 'STEP 5',
+        label: '双 JOIN + 预聚',
         badge: 'Stage 3 流水线',
-        badgeCls: 'pill-primary',
-        title: '步骤 5：3 台机器并行跑 Stage 3（4 个 RDD 内存流水线，最后写第 2 次 Shuffle）',
+        tone: 'primary',
+        title: '3 台机器并行跑 Stage 3（4 个 RDD 内存流水线，最后写第 2 次 Shuffle）',
         map: 'o⋈u (SortMerge) → ⋈s (内存查广播表) → 局部聚合 → 写桶(city,vip)',
-        desc: '拉齐桶后，3 台机器各自在本地独立完成 o⋈u，紧接着直接查内存里的 shops 广播表（零网络！），再做 GROUP BY 局部预聚合大幅压缩行数，最后按 hash(city, vip_level) 写第 2 次 Shuffle 桶。',
+        desc: '拉齐桶后，3 台机器各自在本地独立完成 o⋈u，紧接着直接查内存里的 shops 广播表（零网络开销），再做 GROUP BY 局部预聚合大幅压缩数据行数，最后按 hash(city, vip_level) 写第 2 次 Shuffle 桶。',
         ctrl: [],
         dMods: [],
         dags: ['dag-s3'],
+        edges: [],
         storage: false,
         busActive: false,
         busText: 'Stage 3 内部 4 个 RDD 纯内存流水线直通，无跨节点通信',
         clusterStatus: '3 台 Worker 满速并行完成双 JOIN 与局部预聚合',
+        workerState: 'running',
         workers: [
-          { name: 'Worker 1 · Executor 1', tasks: ['▶ S3-T0: o0⋈u0⋈s → 局部聚'], mem: 'SortMerge + 查 shops 内存表', disk: '写新桶: (city,vip) [0,1,2]' },
-          { name: 'Worker 2 · Executor 2', tasks: ['▶ S3-T1: o1⋈u1⋈s → 局部聚'], mem: 'SortMerge + 查 shops 内存表', disk: '写新桶: (city,vip) [0,1,2]' },
-          { name: 'Worker 3 · Executor 3', tasks: ['▶ S3-T2: o2⋈u2⋈s → 局部聚'], mem: 'SortMerge + 查 shops 内存表', disk: '写新桶: (city,vip) [0,1,2]' }
+          { name: 'Worker 1 · Executor 1', status: '流水线计算', tasks: ['▶ S3-T0: o0⋈u0⋈s → 局部聚合'], mem: 'SortMerge + 查 shops 内存表', bcCached: true, disk: '写新桶(city,vip)：', buckets: ['b0:桶0', 'b1:桶1', 'b2:桶2'] },
+          { name: 'Worker 2 · Executor 2', status: '流水线计算', tasks: ['▶ S3-T1: o1⋈u1⋈s → 局部聚合'], mem: 'SortMerge + 查 shops 内存表', bcCached: true, disk: '写新桶(city,vip)：', buckets: ['b0:桶0', 'b1:桶1', 'b2:桶2'] },
+          { name: 'Worker 3 · Executor 3', status: '流水线计算', tasks: ['▶ S3-T2: o2⋈u2⋈s → 局部聚合'], mem: 'SortMerge + 查 shops 内存表', bcCached: true, disk: '写新桶(city,vip)：', buckets: ['b0:桶0', 'b1:桶1', 'b2:桶2'] }
         ]
       },
       {
-        tab: '6. 全局汇总 & 返回',
+        num: 'STEP 6',
+        label: '全局汇总返回',
         badge: 'Stage 4 完成',
-        badgeCls: 'pill-ok',
-        title: '步骤 6：Stage 4 拉桶做全局聚合 + HAVING + Top-20 堆排序，汇总返回客户端',
+        tone: 'broadcast',
+        title: 'Stage 4 拉桶做全局聚合 + HAVING + Top-20 堆排序，汇总返回客户端',
         map: 'Executors (Stage 4) → Driver → Kyuubi/Client',
-        desc: 'Stage 4 按 (city, vip_level) 拉取第 2 次 Shuffle 桶，完成最终 SUM/COUNT 与 HAVING 过滤；每个分区用大小 20 的堆选出本地 Top-20 发给 Driver 归并出最终 20 行，经 Kyuubi 返回给用户！',
+        desc: 'Stage 4 按 (city, vip_level) 拉取第 2 次 Shuffle 桶，完成最终 SUM/COUNT 与 HAVING 过滤；每个分区用大小 20 的小顶堆选出本地 Top-20 发给 Driver 归并出最终 20 行，经 Kyuubi 返回给用户。',
         ctrl: ['c-client', 'c-driver'],
         dMods: [],
         dags: ['dag-s4'],
+        edges: ['e-s3-s4'],
         storage: false,
         busActive: 'shuf',
         busText: '⇄ 拉取 (city,vip) 桶完成最终汇总 → 仅回传每分区 Top-20 给 Driver',
-        clusterStatus: 'Stage 4 完成，最终 20 行结果返回 Driver → Client',
+        clusterStatus: 'Stage 4 执行完成，最终 20 行结果返回 Driver → Client',
+        workerState: 'done',
         workers: [
-          { name: 'Worker 1 · Executor 1', tasks: ['✓ S4-T0: 全局聚→Top20'], mem: '小顶堆(size=20) → 发 Driver', disk: '清理临时 Shuffle 文件' },
-          { name: 'Worker 2 · Executor 2', tasks: ['✓ S4-T1: 全局聚→Top20'], mem: '小顶堆(size=20) → 发 Driver', disk: '清理临时 Shuffle 文件' },
-          { name: 'Worker 3 · Executor 3', tasks: ['✓ S4-T2: 全局聚→Top20'], mem: '小顶堆(size=20) → 发 Driver', disk: '清理临时 Shuffle 文件' }
+          { name: 'Worker 1 · Executor 1', status: '已完成', tasks: ['✓ S4-T0: 全局聚合 → Top-20'], mem: '小顶堆 (size=20) → 发 Driver', bcCached: false, disk: '清理临时 Shuffle 文件', buckets: [] },
+          { name: 'Worker 2 · Executor 2', status: '已完成', tasks: ['✓ S4-T1: 全局聚合 → Top-20'], mem: '小顶堆 (size=20) → 发 Driver', bcCached: false, disk: '清理临时 Shuffle 文件', buckets: [] },
+          { name: 'Worker 3 · Executor 3', status: '已完成', tasks: ['✓ S4-T2: 全局聚合 → Top-20'], mem: '小顶堆 (size=20) → 发 Driver', bcCached: false, disk: '清理临时 Shuffle 文件', buckets: [] }
         ]
       }
     ];
 
     let cur = 0;
+    let timer = null;
+
+    function renderBuckets(list) {
+      if (!list || !list.length) return '';
+      return list.map(item => {
+        const [cls, text] = item.split(':');
+        return `<span class="bucket-chip ${cls}">${text}</span>`;
+      }).join('');
+    }
 
     function render() {
       const s = steps[cur];
 
-      // Step pills
+      // Stepper buttons
       const bar = document.getElementById('step-bar');
-      bar.innerHTML = steps.map((st, i) => `
-        <button data-i="${i}" type="button" class="px-2.5 py-1.5 rounded-md border font-medium cursor-pointer transition-colors ${
-          i === cur
-            ? 'bg-[var(--primary)] text-[var(--primary-foreground)] border-[var(--primary)]'
-            : 'bg-[var(--card)] text-[var(--muted-foreground)] border-[var(--border)] hover:text-[var(--foreground)]'
-        }">${st.tab}</button>
-      `).join('');
-      bar.querySelectorAll('button').forEach(b => b.addEventListener('click', () => { cur = Number(b.dataset.i); render(); }));
+      bar.innerHTML = steps.map((st, i) => {
+        const cls = i === cur ? 'active' : (i < cur && cur > 0 ? 'passed' : '');
+        return `
+          <button data-i="${i}" type="button" class="step-btn ${cls}">
+            <span class="step-num">${st.num}</span>
+            <span class="step-label">${st.label}</span>
+          </button>
+        `;
+      }).join('');
+      bar.querySelectorAll('button').forEach(b => {
+        b.addEventListener('click', () => {
+          stopPlay();
+          cur = Number(b.dataset.i);
+          render();
+        });
+      });
 
       document.getElementById('btn-prev').disabled = cur === 0;
       document.getElementById('btn-next').disabled = cur === steps.length - 1;
 
-      // Explanation
+      // Explanation card
+      const exCard = document.getElementById('explain-card');
+      exCard.className = `explain-card ${s.tone === 'shuffle' ? 'tone-shuffle' : s.tone === 'broadcast' ? 'tone-broadcast' : ''}`;
       const badge = document.getElementById('ex-badge');
       badge.textContent = s.badge;
-      badge.className = `text-xs px-2 py-0.5 rounded font-medium ${s.badgeCls}`;
+      badge.className = `badge ${s.tone === 'shuffle' ? 'badge-shuffle' : s.tone === 'broadcast' ? 'badge-broadcast' : 'badge-primary'}`;
       document.getElementById('ex-title').textContent = s.title;
       document.getElementById('ex-map').textContent = s.map;
       document.getElementById('ex-desc').textContent = s.desc;
 
-      // Control plane highlights
+      // Control plane
       ['c-client', 'c-cm', 'c-driver', 'c-meta'].forEach(id => {
         const el = document.getElementById(id);
         const on = s.ctrl.includes(id);
-        el.classList.toggle('panel-active', on && cur !== 0);
-        el.classList.toggle('dimmed', !on && cur !== 0);
+        el.classList.toggle('is-active', on && cur !== 0);
+        el.classList.toggle('is-dimmed', !on && cur !== 0);
       });
       ['d-cat', 'd-dag', 'd-tsk'].forEach(id => {
         const el = document.getElementById(id);
-        el.classList.toggle('mod-active', s.dMods.includes(id) && cur !== 0);
+        el.classList.toggle('is-active', s.dMods.includes(id) && cur !== 0);
       });
 
-      // DAG highlights
+      // DAG Stages
       ['dag-s0', 'dag-s1', 'dag-s2', 'dag-s3', 'dag-s4'].forEach(id => {
         const el = document.getElementById(id);
         const on = s.dags.includes(id);
         el.style.opacity = (cur === 0 || on) ? '1' : '0.32';
-        const rect = el.querySelector('rect');
-        rect.setAttribute('stroke', (cur !== 0 && on) ? 'var(--primary)' : 'var(--border)');
-        rect.setAttribute('stroke-width', (cur !== 0 && on) ? '2.2' : '1.4');
+        el.classList.toggle('is-active', cur !== 0 && on);
       });
 
-      // Storage highlight
-      const stEl = document.getElementById('c-storage');
-      stEl.classList.toggle('panel-active', s.storage && cur !== 0);
-      stEl.classList.toggle('dimmed', !s.storage && cur !== 0);
+      // DAG Edges
+      ['e-s0-s3', 'e-s1-s3', 'e-s2-s3', 'e-s3-s4'].forEach(id => {
+        const el = document.getElementById(id);
+        const flowing = s.edges.includes(id);
+        el.classList.toggle('edge-flowing', flowing);
+        el.style.opacity = (cur === 0 || flowing || s.edges.length === 0) ? '1' : '0.28';
+      });
 
-      // Shuffle bus
+      // Storage
+      const stEl = document.getElementById('c-storage');
+      stEl.classList.toggle('is-active', s.storage && cur !== 0);
+      stEl.classList.toggle('is-dimmed', !s.storage && cur !== 0);
+
+      // Network Bus
       const bus = document.getElementById('shuf-bus');
-      bus.classList.remove('shuf-active', 'bc-active');
-      if (s.busActive === 'shuf') bus.classList.add('shuf-active');
-      if (s.busActive === 'bc') bus.classList.add('bc-active');
+      bus.classList.remove('bus-shuffle', 'bus-broadcast');
+      if (s.busActive === 'shuf') bus.classList.add('bus-shuffle');
+      if (s.busActive === 'bc') bus.classList.add('bus-broadcast');
       document.getElementById('shuf-bus-detail').textContent = s.busText;
       document.getElementById('cluster-status').textContent = s.clusterStatus;
 
-      // Workers
+      // Worker cards
+      const cardCls = s.workerState === 'running' ? 'is-running'
+        : s.workerState === 'shuffling' ? 'is-shuffling'
+        : s.workerState === 'done' ? 'is-done' : '';
+      const statusCls = s.workerState === 'running' ? 'st-run'
+        : s.workerState === 'shuffling' ? 'st-shuf'
+        : s.workerState === 'done' ? 'st-ok' : '';
+      const slotCls = s.workerState === 'running' ? 'slot-active'
+        : s.workerState === 'shuffling' ? 'slot-shuf'
+        : s.workerState === 'done' ? 'slot-done' : '';
+
       document.getElementById('workers-grid').innerHTML = s.workers.map(w => `
-        <div class="rounded-xl border ${cur >= 2 ? 'border-[var(--primary)]' : 'border-[var(--border)]'} bg-[var(--card)] p-3 space-y-2">
-          <div class="flex items-center justify-between">
-            <span class="font-semibold text-[var(--foreground)]">${w.name}</span>
-            <span class="font-mono text-[var(--muted-foreground)]">JVM</span>
+        <article class="worker-card ${cardCls}">
+          <div class="worker-head">
+            <span class="worker-name">${w.name}</span>
+            <span class="worker-status ${statusCls}">${w.status}</span>
           </div>
-          <div class="space-y-1 font-mono">
-            ${w.tasks.map(t => `<div class="rounded border border-[var(--border)] bg-[var(--content)] px-2 py-1 text-[var(--foreground)] truncate">${t}</div>`).join('')}
+          <div class="task-list">
+            ${w.tasks.map(t => `<div class="task-slot ${slotCls}" title="${t}">${t}</div>`).join('')}
           </div>
-          <div class="grid grid-cols-1 gap-1 pt-1 border-t border-[var(--card-border)] text-xs">
-            <div class="text-[var(--muted-foreground)]"><span class="text-[var(--foreground)] font-medium">内存：</span>${w.mem}</div>
-            <div class="text-[var(--muted-foreground)]"><span class="text-[var(--foreground)] font-medium">本地盘：</span>${w.disk}</div>
+          <div class="worker-io">
+            <div class="io-row">
+              <span class="io-label">内存</span>
+              ${w.bcCached ? `<span class="chip chip-bc">✓ ${w.mem}</span>` : `<span>${w.mem}</span>`}
+            </div>
+            <div class="io-row">
+              <span class="io-label">本地盘</span>
+              <span>${w.disk}</span>
+              ${renderBuckets(w.buckets)}
+            </div>
           </div>
-        </div>
+        </article>
       `).join('');
     }
 
-    document.getElementById('btn-prev').addEventListener('click', () => { if (cur > 0) { cur--; render(); } });
-    document.getElementById('btn-next').addEventListener('click', () => { if (cur < steps.length - 1) { cur++; render(); } });
+    function stopPlay() {
+      if (timer) {
+        clearInterval(timer);
+        timer = null;
+      }
+      const btn = document.getElementById('btn-play');
+      btn.textContent = '▶ 自动演示';
+      btn.classList.remove('btn-playing');
+    }
+
+    function togglePlay() {
+      if (timer) {
+        stopPlay();
+        return;
+      }
+      if (cur === steps.length - 1) cur = 0;
+      render();
+      const btn = document.getElementById('btn-play');
+      btn.textContent = '⏸ 暂停演示';
+      btn.classList.add('btn-playing');
+      timer = setInterval(() => {
+        if (cur < steps.length - 1) {
+          cur++;
+          render();
+        } else {
+          stopPlay();
+        }
+      }, 2600);
+    }
+
+    // DAG Stage click-to-jump
+    document.querySelectorAll('.dag-stage').forEach(g => {
+      g.addEventListener('click', () => {
+        stopPlay();
+        cur = Number(g.dataset.jump);
+        render();
+      });
+    });
+
+    document.getElementById('btn-prev').addEventListener('click', () => {
+      stopPlay();
+      if (cur > 0) { cur--; render(); }
+    });
+    document.getElementById('btn-next').addEventListener('click', () => {
+      stopPlay();
+      if (cur < steps.length - 1) { cur++; render(); }
+    });
+    document.getElementById('btn-play').addEventListener('click', togglePlay);
+
+    // Keyboard navigation
+    document.addEventListener('keydown', (e) => {
+      if (e.key === 'ArrowRight' && cur < steps.length - 1) {
+        stopPlay(); cur++; render();
+      } else if (e.key === 'ArrowLeft' && cur > 0) {
+        stopPlay(); cur--; render();
+      }
+    });
+
+    // Theme toggle
+    const themeBtn = document.getElementById('btn-theme');
+    function applyTheme(dark) {
+      document.documentElement.setAttribute('data-theme', dark ? 'dark' : 'light');
+      themeBtn.textContent = dark ? '☀ 亮色' : '🌙 暗色';
+    }
+    let isDark = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches;
+    applyTheme(isDark);
+    themeBtn.addEventListener('click', () => {
+      isDark = !isDark;
+      applyTheme(isDark);
+    });
 
     render();
   </script>
