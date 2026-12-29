@@ -67,9 +67,9 @@
 | 组件 | 宿主机访问地址 | 容器内访问地址 | 默认账号 | 默认密码 | 说明 |
 | --- | --- | --- | --- | --- | --- |
 | PostgreSQL | `localhost:5432` | `postgres:5432` | `data_agent` | `data_agent_local_dev` | 自动初始化 `data_agent`、`data_agent_v2`、`data_agent_v3`、`metric_platform` 库；`agent` 默认使用 `runtime_impl` 库（需按需建库或覆盖 `CHAT_DB_*`）。 |
-| Redis | `localhost:6379` | `redis:6379` | `default` | `redis_local_dev` | 用于 Metric Platform 身份令牌状态与集群事件。 |
+| Redis | `localhost:6379` | `redis:6379` | `default` | `redis_local_dev` | 保存 Agent 登录会话（`agent:session` 前缀）、Metric Platform 身份令牌状态与集群事件。 |
 | StarRocks | `127.0.0.1:8030` / `8040` / `9030` | `starrocks:8030` / `8040` / `9030` | `root` | 无 | 复用现有外部数据卷，仅本机可访问。 |
-| Gitea | `http://127.0.0.1:3000`（Web） / `127.0.0.1:2222`（SSH） | `git:3000` / `2222` | `agent-admin`（Web） / `git`（SSH） | 初始化脚本设置 | 仅监听本机，使用外部持久卷 `agent-platform_gitea-data`。 |
+| Gitea | `http://127.0.0.1:3000`（Web） / `127.0.0.1:2222`（SSH） | `git:3000` / `2222` | `agent-admin`（Web） / `git`（SSH） | `1231`（Web 首次创建） | 启动时跳过已有账号。SSH 使用密钥，数据保存在外部卷 `agent-platform_gitea-data`。 |
 
 > **注意**：[infra/compose/compose.yml](infra/compose/compose.yml) 中的 `--profile full` 目前仍引用历史 `data-agent-v2`（`data_agent_v2` 库与 `ollama`），尚未迁移至 `agent/`。如需容器化部署 `metric-platform` 与 `dbt-service`，请参考 [Compose 部署指南](infra/compose/README.md)。
 
@@ -112,14 +112,17 @@ git submodule update --init --recursive
 
 ### 3. 启动共享基础设施
 
-首次运行先初始化仅限本机访问的 Gitea 服务和 SSH 身份，再统一启动基础设施（PostgreSQL、Redis、StarRocks、Gitea）：
+在已有外部网络和数据卷的环境中，启动 PostgreSQL、Redis、StarRocks 和 Gitea。Gitea 启动时自动创建缺失的管理员账号。
 
 ```powershell
-.\infra\git\Initialize-GitService.ps1
 docker compose -f .\infra\compose\compose.yml up -d
 ```
 
+首次准备 Gitea 外部卷或需要额外创建 `metrics` 私有仓库和本机 SSH 身份时，见 [Gitea 部署说明](infra/git/README.md)。
+
 > 若使用 `agent` 默认数据库配置（`runtime_impl`），请先创建对应库与账号，或在 `agent/.env` 中覆盖 `CHAT_DB_URL`、`CHAT_DB_USER`、`CHAT_DB_PASSWORD`。
+
+Agent 登录需要 Redis。在 `agent/.env` 中设置与 Compose 一致的 `REDIS_PASSWORD`，地址默认使用 `127.0.0.1:6379`，可通过 `REDIS_HOST` 和 `REDIS_PORT` 覆盖。配置示例见 [agent/.env.example](agent/.env.example)。
 
 ### 4. 构建与宿主机启动
 
@@ -151,9 +154,11 @@ npm run dev
 从工作区根目录执行完整后端验证：
 
 ```bash
-./agent/mvnw -f agent/pom.xml -B verify
+sh ./agent/mvnw -f agent/pom.xml -B verify
 mvn -f metric-platform/pom.xml -B verify
 ```
+
+Docker 可用时，给 Agent 验证命令加上 `-Dsession.redis.tests=true`，用临时 PostgreSQL 和 Redis 容器验证重启后保持登录、退出后会话失效。
 
 执行前端测试和生产构建：
 

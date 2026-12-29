@@ -1,12 +1,34 @@
 # Docker Compose 部署
 
-根仓库 Compose 是本地部署入口，统一管理 PostgreSQL、Redis 和 Gitea Git。`full` profile 还可构建运行Data Agent V2 与 Metric Platform 的 API 和前端。
+根仓库 Compose 管理本地 PostgreSQL、Redis、StarRocks 和 Gitea。`full` 仍引用历史目录 `data-agent-v2`，当前 `agent/` 的前后端由[桌面中控](../local-control/README.md)启动。
 
 Docker Desktop 中统一显示在 `data-agent` 分组，Compose 服务名保留为 `git`，容器名为 `gitea`。
 
-## 只启动基础设施
+## Gitea 管理员
 
-首次使用先初始化 Gitea 管理员、私有仓库和本机 SSH 身份，再启动基础设施；Java 和 Vite 可继续从宿主机运行：
+单独启动 `docker compose -f infra/compose/compose.yml up -d --wait git` 和启动整套服务时，Gitea 都会在开放 Web 之前检查账号。默认用 `agent-admin` 和 `1231` 创建本地管理员。已有同名账号时，密码、权限和其他账号信息保持不变。
+
+首次创建前可在 `infra/compose/.env` 中覆盖 `GITEA_ADMIN_USERNAME` 和 `GITEA_ADMIN_PASSWORD`。改动密码配置不会重置已有账号的密码。该默认密码仅供本地开发。首次使用的外部网络和卷见 [Gitea 部署说明](../git/README.md)。
+
+## macOS 上重启已初始化的 Agent 环境
+
+从工作区根目录执行。第一条命令只启动共享基础设施，第二条启动 Agent 知识库使用的 Elasticsearch。
+
+```bash
+docker compose -f infra/compose/compose.yml up -d --wait postgres redis starrocks git
+docker compose -f agent/deploy/local-elasticsearch/docker-compose.elasticsearch.yml up -d --wait
+./infra/local-control/start.sh --start-all
+```
+
+这套启动方式使用已有外部网络和数据卷。Agent 将账号和对话历史保存在 PostgreSQL 的 `runtime_impl` 库中。请保留本机 `agent/.env`，其中的数据库凭据和加密密钥用于访问已有数据源配置。所有宿主机端口仅绑定到回环地址。
+
+Agent 的登录会话保存在共享 Redis 的 `agent:session` 命名空间中。请在 `agent/.env` 设置与 Compose 相同的 `REDIS_PASSWORD`，默认地址为 `127.0.0.1:6379`。从内存会话首次切换到 Redis 后需要重新登录一次。此后重启 Agent 可继续使用原登录会话，空闲 30 分钟后过期。
+
+如需在本机公开某个 Gitea 仓库，在 `infra/compose/.env` 设置 `GITEA_FORCE_PRIVATE=false` 并重建 `git` 容器。新仓库仍默认私有，需单独将目标仓库设为公开。Agent 账号设置中填入 `owner/repo` 即可匿名读取，写入需要有权限的 Gitea 令牌。
+
+## Windows 上初始化私有仓库和基础设施
+
+若需要额外创建 `agent-admin/metrics` 私有仓库和本机 SSH 身份，使用以下命令。脚本会提示输入 `agent-admin` 的当前密码。
 
 ```powershell
 .\infra\git\Initialize-GitService.ps1
@@ -27,7 +49,7 @@ docker compose --env-file .\infra\compose\.env `
   --profile full up -d --build
 ```
 
-未指定 `.env` 时使用 Compose 中声明的开发默认值。Git 首次启动前仍需完成上面的初始化。
+未指定 `.env` 时使用 Compose 中声明的开发默认值。
 
 | 端点 | 服务 |
 | --- | --- |

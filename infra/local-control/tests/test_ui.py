@@ -17,6 +17,32 @@ from runtime import ServiceRunner, ServiceView, RUNNING, STOPPED
 
 
 class WindowTest(unittest.TestCase):
+    def test_start_all_skips_disabled_services(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            services = [
+                ServiceSpec('dbt', 'dbt', root, (), 8000, enabled=False),
+                ServiceSpec('agent', 'Agent', root, (), 8080),
+            ]
+            window = tk.Tk()
+            with patch('app.load_services', return_value=services), \
+                    patch.object(ServiceRunner, 'refresh'), \
+                    patch.object(ServiceRunner, 'start', autospec=True) as start:
+                app = ControlApp(window, root, start_all=True)
+                try:
+                    deadline = time.monotonic() + 5
+                    while app._loading and time.monotonic() < deadline:
+                        window.update()
+                        time.sleep(0.02)
+                    self.assertEqual(list(app.runners), ['agent'])
+                    start.assert_called_once_with(app.runners['agent'])
+                finally:
+                    app._shutdown.set()
+                    for runner in app.runners.values():
+                        runner.close_logs()
+                    window.after_cancel(app._after_id)
+                    window.destroy()
+
     def test_selection_context_actions_and_keyboard_stay_in_sync(self):
         window = tk.Tk()
         calls, runners = [], []

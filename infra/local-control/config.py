@@ -96,6 +96,8 @@ class ServiceSpec:
     frontend: bool = False
     # 启动等待健康检查成功的秒数；超时显示不健康。
     startup_timeout: float = 120.0
+    # 本机暂不使用的服务不加入中控和批量操作。
+    enabled: bool = True
 
     @property
     def health_url(self) -> str:
@@ -208,7 +210,7 @@ def load_services(root: Path) -> list[ServiceSpec]:
     overrides = json.loads(settings.read_text(encoding=UTF8)) if settings.exists() else {}
     for index, service in enumerate(services):
         values = overrides.get(service.key, {})
-        allowed = {'port', 'health_path', 'open_path', 'cwd', 'command', 'build',
+        allowed = {'enabled', 'port', 'health_path', 'open_path', 'cwd', 'command', 'build',
                    'env', 'startup_timeout'}
         unknown = values.keys() - allowed
         if unknown:

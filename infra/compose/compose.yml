@@ -24,7 +24,7 @@ services:
       retries: 30
 
   # 所有 Agent 会话共享的 Gitea；Web 与 SSH 仅向本机开放。
-  # Web 管理员账号：agent-admin。密码由 Initialize-GitService.ps1 初始化时输入，不写入 Compose。
+  # 仅供本机开发，首次创建 Web 管理员，已有同名账号时保留原密码和权限。
   # SSH Git 账号：git；认证方式：初始化脚本生成的专用 SSH Key，无密码登录。
   git:
     image: docker.gitea.com/gitea:28.4.0-rootless
@@ -32,6 +32,8 @@ services:
     environment:
       # 使用内置 SQLite，保持本地 Git 服务与产品 PostgreSQL 相互独立。
       GITEA_APP_INI: /var/lib/gitea/custom/conf/app.ini
+      GITEA_ADMIN_USERNAME: "${GITEA_ADMIN_USERNAME:-agent-admin}"
+      GITEA_ADMIN_PASSWORD: "${GITEA_ADMIN_PASSWORD:-1231}"
       GITEA__server__SSH_SERVER_HOST_KEYS: ssh/gitea.rsa
       GITEA__database__DB_TYPE: sqlite3
       # Web 与克隆地址固定指向本机，避免生成不可访问的容器内部地址。
@@ -41,11 +43,32 @@ services:
       GITEA__server__SSH_PORT: ${GIT_SSH_PORT:-2222}
       GITEA__server__SSH_LISTEN_PORT: 2222
       GITEA__server__START_SSH_SERVER: "true"
-      # 本地实例由初始化脚本管理账户和私有仓库，不开放自助注册与安装页面。
+      # 不开放自助注册与安装页面。
       GITEA__service__DISABLE_REGISTRATION: "true"
       GITEA__repository__DEFAULT_BRANCH: main
-      GITEA__repository__FORCE_PRIVATE: "true"
+      # 本地如需匿名读取公开仓库，可在 .env 解除强制私有，新仓库仍默认私有。
+      GITEA__repository__FORCE_PRIVATE: ${GITEA_FORCE_PRIVATE:-true}
+      GITEA__repository__DEFAULT_PRIVATE: private
       GITEA__security__INSTALL_LOCK: "true"
+    # 镜像入口已准备好 app.ini。先初始化数据库和账号，再开放 Web 和 SSH。
+    command:
+      - /bin/sh
+      - -ec
+      - |
+        gitea migrate
+        users=$$(gitea admin user list)
+        if printf '%s\n' "$$users" | awk -v name="$$GITEA_ADMIN_USERNAME" '
+          $$1 ~ /^[0-9]+$$/ && tolower($$2) == tolower(name) { found = 1 }
+          END { exit !found }
+        '; then
+          echo "Gitea user $$GITEA_ADMIN_USERNAME already exists, skipping creation."
+        else
+          gitea admin user create --admin --must-change-password=false \
+            --username "$$GITEA_ADMIN_USERNAME" --email "$$GITEA_ADMIN_USERNAME@localhost.invalid" \
+            --password "$$GITEA_ADMIN_PASSWORD"
+        fi
+        unset GITEA_ADMIN_PASSWORD
+        exec gitea web
     ports:
       - "127.0.0.1:3000:3000"
       - "127.0.0.1:${GIT_SSH_PORT:-2222}:2222"
@@ -69,7 +92,7 @@ services:
       POSTGRES_USER: data_agent
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-data_agent_local_dev}
     ports:
-      - "5432:5432"
+      - "127.0.0.1:5432:5432"
     volumes:
       - postgres17-data:/var/lib/postgresql/data
     healthcheck:
@@ -139,7 +162,7 @@ services:
       REDIS_PASSWORD: ${REDIS_PASSWORD:-redis_local_dev}
     command: ["sh", "-c", "exec redis-server --appendonly yes --requirepass \"$$REDIS_PASSWORD\""]
     ports:
-      - "6379:6379"
+      - "127.0.0.1:6379:6379"
     volumes:
       - redis-data:/data
     healthcheck:

@@ -1,5 +1,6 @@
 """一体化桌面入口：Tk 主线程绘制，后台线程管理本地服务。"""
 
+import argparse
 from pathlib import Path
 import queue
 import threading
@@ -73,10 +74,11 @@ RUNNING_COUNT, EXTERNAL_COUNT, CHANGED_COUNT = '{count} 运行中', '{count} 外
 class ControlApp:
     """不跨线程调用 Tk；队列承接初始化与退出结果。"""
 
-    def __init__(self, window: tk.Tk, root: Path, runners=None):
+    def __init__(self, window: tk.Tk, root: Path, runners=None, *, start_all=False):
         # workspace 定位固定配置；runners 可由隔离交互测试提供。
         self.window = window
         self.workspace = root
+        self._start_all = start_all
         self.runners = {}
         self._events = queue.Queue()
         self._shutdown = threading.Event()
@@ -261,6 +263,8 @@ class ControlApp:
         runners = []
         try:
             for spec in load_services(self.workspace):
+                if not spec.enabled:
+                    continue
                 runners.append(ServiceRunner(spec, self.workspace / 'tmp/local-control/logs',
                     spec_loader=lambda key=spec.key: next(item for item in load_services(self.workspace)
                                                           if item.key == key)))
@@ -284,6 +288,8 @@ class ControlApp:
                 threading.Thread(target=monitor, daemon=True).start()
         if self.runners:
             self.navigation.select(next(iter(self.runners)))
+            if self._start_all and not self._closing:
+                self.start_all()
 
     def _select(self, key):
         if key != self._selected_key:
@@ -442,6 +448,9 @@ class ControlApp:
 
 if __name__ == '__main__':
     # 从入口文件定位工作区，无论从哪个终端或 IDE 工作目录启动均可使用。
+    parser = argparse.ArgumentParser(description=TITLE)
+    parser.add_argument('--start-all', action='store_true', help='中控加载后启动所有已启用的服务')
+    args = parser.parse_args()
     window = tk.Tk()
-    ControlApp(window, Path(__file__).resolve().parents[2])
+    ControlApp(window, Path(__file__).resolve().parents[2], start_all=args.start_all)
     window.mainloop()
