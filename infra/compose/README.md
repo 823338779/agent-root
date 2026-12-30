@@ -1,8 +1,8 @@
 # Docker Compose 部署
 
-根仓库 Compose 管理本地 PostgreSQL、Redis、StarRocks 和 Gitea。`full` 仍引用历史目录 `data-agent-v2`，当前 `agent/` 的前后端由[桌面中控](../local-control/README.md)启动。
+根仓库 Compose 默认管理本地 PostgreSQL、Redis、StarRocks 和 Gitea。MinIO 和 Neo4j 使用独立的 [local-middleware 项目](#macos-上的-minio-和-neo4j)。`full` 仍引用历史目录 `data-agent-v2`，当前 `agent/` 的前后端由[桌面中控](../local-control/README.md)启动。
 
-Docker Desktop 中统一显示在 `data-agent` 分组，Compose 服务名保留为 `git`，容器名为 `gitea`。
+默认服务在 Docker Desktop 中显示于 `data-agent` 分组，Gitea 的 Compose 服务名为 `git`，容器名为 `gitea`。
 
 ## Gitea 管理员
 
@@ -25,6 +25,25 @@ docker compose -f agent/deploy/local-elasticsearch/docker-compose.elasticsearch.
 Agent 的登录会话保存在共享 Redis 的 `agent:session` 命名空间中。请在 `agent/.env` 设置与 Compose 相同的 `REDIS_PASSWORD`，默认地址为 `127.0.0.1:6379`。从内存会话首次切换到 Redis 后需要重新登录一次。此后重启 Agent 可继续使用原登录会话，空闲 30 分钟后过期。
 
 如需在本机公开某个 Gitea 仓库，在 `infra/compose/.env` 设置 `GITEA_FORCE_PRIVATE=false` 并重建 `git` 容器。新仓库仍默认私有，需单独将目标仓库设为公开。Agent 账号设置中填入 `owner/repo` 即可匿名读取，写入需要有权限的 Gitea 令牌。
+
+## macOS 上的 MinIO 和 Neo4j
+
+在已初始化的 Mac 上，从仓库根目录运行以下命令。显式指定两个服务即可启用对应的 profile。保留 `-p local-middleware`，让 Compose 识别已有容器和网络，避免在 `data-agent` 下重复创建。
+
+```bash
+docker compose -p local-middleware \
+  --env-file "$HOME/Library/Application Support/DockerLANShare/middleware/.env" \
+  -f infra/compose/compose.yml up -d --wait minio neo4j
+```
+
+| 服务 | 本机端口 | 账号 | 私有环境文件中的密码变量 |
+| --- | --- | --- | --- |
+| MinIO | S3 API `9000`，控制台 `9001` | `minioadmin` | `MINIO_ROOT_PASSWORD` |
+| Neo4j | Browser `7474`，Bolt `7687` 和 `17687` | `neo4j` | `NEO4J_PASSWORD` |
+
+端口绑定在 `127.0.0.1`，局域网访问由 Mac 上的共享脚本转发。容器间使用 `minio:9000` 和 `neo4j:7687`。MinIO 使用本机从源码构建的 `local/minio:RELEASE.2025-10-15T17-29-55Z` 镜像，包含健康检查程序 `/usr/bin/health`。
+
+此配置复用外部网络 `local-middleware_default` 和三个外部卷 `local-middleware_minio-data`、`local-middleware_neo4j-data`、`local-middleware_neo4j-logs`。在另一台机器上运行前，需先准备镜像、密码文件、网络和数据卷。
 
 ## Windows 上初始化私有仓库和基础设施
 

@@ -23,7 +23,60 @@ services:
       start_period: 30s
       retries: 30
 
-  # 所有 Agent 会话共享的 Gitea；Web 与 SSH 仅向本机开放。
+  # 这两个容器属于 local-middleware。按 README 指定 -p local-middleware 和原密码文件，
+  # 只启动 minio、neo4j，避免在 data-agent 分组重复创建同名容器。
+  minio:
+    profiles: [local-middleware]
+    container_name: local-minio
+    image: local/minio:RELEASE.2025-10-15T17-29-55Z
+    pull_policy: never
+    restart: unless-stopped
+    stop_grace_period: 45s
+    ports:
+      - "127.0.0.1:9000:9000" # S3 API
+      - "127.0.0.1:9001:9001" # 控制台
+    environment:
+      MINIO_ROOT_USER: minioadmin
+      MINIO_ROOT_PASSWORD:
+      MINIO_UPDATE: "off"
+    command: ["server", "/data", "--address", ":9000", "--console-address", ":9001"]
+    volumes:
+      - minio-data:/data
+    healthcheck:
+      test: ["CMD", "/usr/bin/health"]
+      interval: 30s
+      start_period: 30s
+      start_interval: 3s
+      timeout: 6s
+      retries: 4
+
+  neo4j:
+    profiles: [local-middleware]
+    container_name: local-neo4j
+    image: neo4j:2026.10.1
+    restart: unless-stopped
+    stop_grace_period: 70s
+    ports:
+      - "127.0.0.1:7474:7474" # Browser
+      - "127.0.0.1:7687:7687" # Bolt
+      - "127.0.0.1:17687:7687" # 指标平台使用的宿主机端口
+    environment:
+      NEO4J_AUTH: "neo4j/${NEO4J_PASSWORD:-}"
+      NEO4J_server_memory_heap_initial__size: 256m
+      NEO4J_server_memory_heap_max__size: 512m
+      NEO4J_server_memory_pagecache_size: 256m
+    volumes:
+      - neo4j-data:/data
+      - neo4j-logs:/logs
+    healthcheck:
+      test: ["CMD-SHELL", "NEO4J_USERNAME=neo4j NEO4J_PASSWORD=\"$${NEO4J_AUTH#*/}\" cypher-shell -a bolt://127.0.0.1:7687 'RETURN 1' >/dev/null"]
+      interval: 60s
+      start_period: 60s
+      start_interval: 6s
+      timeout: 15s
+      retries: 3
+
+  # 所有 Agent 会话共享的 Gitea；Web 与 SSH 通过 DockerLANShare 转发至局域网。
   # 仅供本机开发，首次创建 Web 管理员，已有同名账号时保留原密码和权限。
   # SSH Git 账号：git；认证方式：初始化脚本生成的专用 SSH Key，无密码登录。
   git:
@@ -36,10 +89,10 @@ services:
       GITEA_ADMIN_PASSWORD: "${GITEA_ADMIN_PASSWORD:-1231}"
       GITEA__server__SSH_SERVER_HOST_KEYS: ssh/gitea.rsa
       GITEA__database__DB_TYPE: sqlite3
-      # Web 与克隆地址固定指向本机，避免生成不可访问的容器内部地址。
-      GITEA__server__DOMAIN: 127.0.0.1
-      GITEA__server__ROOT_URL: http://127.0.0.1:3000/
-      GITEA__server__SSH_DOMAIN: 127.0.0.1
+      # Web 与克隆地址指向宿主机局域网 IP。
+      GITEA__server__DOMAIN: 192.168.31.218
+      GITEA__server__ROOT_URL: http://192.168.31.218:3000/
+      GITEA__server__SSH_DOMAIN: 192.168.31.218
       GITEA__server__SSH_PORT: ${GIT_SSH_PORT:-2222}
       GITEA__server__SSH_LISTEN_PORT: 2222
       GITEA__server__START_SSH_SERVER: "true"
@@ -240,7 +293,7 @@ services:
       metric-platform-api:
         condition: service_healthy
     ports:
-      - "${METRIC_PLATFORM_PORT:-8090}:80"
+      - "127.0.0.1:${METRIC_PLATFORM_PORT:-8090}:80"
     restart: unless-stopped
 
   data-agent-web:
@@ -252,16 +305,26 @@ services:
       data-agent-api:
         condition: service_healthy
     ports:
-      - "${DATA_AGENT_PORT:-8080}:80"
+      - "127.0.0.1:${DATA_AGENT_PORT:-8080}:80"
     restart: unless-stopped
 
 # 显式复用现有网络；外部资源不会随 docker compose down -v 删除。
 networks:
   default:
     external: true
-    name: data-agent_default
+    name: "${COMPOSE_PROJECT_NAME}_default"
 
 volumes:
+  # 沿用 local-middleware 项目的数据和日志，卷缺失时禁止自动新建空卷。
+  minio-data:
+    external: true
+    name: local-middleware_minio-data
+  neo4j-data:
+    external: true
+    name: local-middleware_neo4j-data
+  neo4j-logs:
+    external: true
+    name: local-middleware_neo4j-logs
   # 复用已有 StarRocks 数据卷，不创建新的空卷，也不重跑旧项目的数据初始化。
   # 外部数据卷不会随 docker compose down -v 删除。
   starrocks-fe-meta:
